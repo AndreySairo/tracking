@@ -16,10 +16,11 @@ const BUILTIN = {
   productivity: { id: 'productivity', name: 'Продуктивность',          type: 'int',  min: 1, max: 10, required: true, colored: true },
   mood:         { id: 'mood',         name: 'Эмоциональная оценка',    type: 'int',  min: 1, max: 5, colored: true, palette: 'mood' },
   comment:      { id: 'comment',      name: 'Комментарий',             type: 'text' },
+  thoughts:     { id: 'thoughts',     name: 'Мысли за день',            type: 'thoughts' },
   steps:        { id: 'steps',        name: 'Шаги',                    type: 'int',  min: 0, max: 1000000, optionalStats: true },
   achievements: { id: 'achievements', name: 'Достижения',              type: 'list' },
 };
-const DEFAULT_ORDER = ['sleep', 'supplements', 'abstinence', 'productivity', 'mood', 'comment', 'steps', 'achievements'];
+const DEFAULT_ORDER = ['sleep', 'supplements', 'abstinence', 'productivity', 'mood', 'comment', 'thoughts', 'steps', 'achievements'];
 
 /* подсказки при наведении на баллы сна (1..5 и S) */
 const SLEEP_HINTS = {
@@ -181,6 +182,12 @@ function ensureBuiltinOrder() {
     changed = true;
   }
   if (!ord.includes('achievements')) { ord.push('achievements'); changed = true; }
+  // мысли за день — сразу под комментарием
+  if (!ord.includes('thoughts')) {
+    const i = ord.indexOf('comment');
+    if (i >= 0) ord.splice(i + 1, 0, 'thoughts'); else ord.push('thoughts');
+    changed = true;
+  }
   return changed;
 }
 
@@ -190,6 +197,7 @@ function normalizeState() {
   if (!state.config.fields) state.config.fields = [];
   if (!state.config.suppItems) state.config.suppItems = [];
   if (!state.config.suppHidden) state.config.suppHidden = [];
+  if (!state.config.analysisDays) state.config.analysisDays = DEFAULT_ANALYSIS_DAYS;
   if (!state.config.order || !state.config.order.length) state.config.order = DEFAULT_ORDER.slice();
   if (!state.records) state.records = [];
   return ensureBuiltinOrder();
@@ -256,7 +264,7 @@ function resetCurrent() {
     if (f.type === 'group') {
       current[id] = {};
       for (const it of f.items) current[id][it.id] = null;
-    } else if (f.type === 'list') {
+    } else if (f.type === 'list' || f.type === 'thoughts') {
       current[id] = [];
     } else {
       current[id] = null;
@@ -302,6 +310,7 @@ function renderFieldCard(f) {
   else if (f.type === 'bool') buildTri(ctrl, () => current[f.id], (v) => { current[f.id] = v; updateSaveBtn(); });
   else if (f.type === 'text') buildText(ctrl, f);
   else if (f.type === 'list') buildList(ctrl, f);
+  else if (f.type === 'thoughts') buildThoughts(ctrl, f);
   else buildInt(ctrl, f);
   card.appendChild(ctrl);
   return card;
@@ -509,6 +518,131 @@ function buildList(ctrl, f) {
   ctrl.appendChild(box);
   ctrl.appendChild(bar);
   ctrl.appendChild(form);
+}
+
+/* ---------- мысли за день ----------
+ * Три вида записей, каждая со своим цветом обводки:
+ *   И (синий)      — история или событие из жизни;
+ *   М (фиолетовый) — мысль или вывод;
+ *   К (зелёный)    — факт или событие из книги/фильма.
+ * Кнопка вида создаёт поле ввода; «закрепить» превращает текст в закреплённую
+ * строку, которая встаёт в список, а поле ввода закрывается.
+ * Хранится в values.thoughts: [{ id, kind: 'i'|'m'|'k', text }]  */
+const THOUGHT_KINDS = {
+  i: { letter: 'И', label: 'история', hint: 'история или событие из жизни',     placeholder: 'что произошло' },
+  m: { letter: 'М', label: 'мысль',   hint: 'мысль или вывод',                  placeholder: 'о чём подумалось' },
+  k: { letter: 'К', label: 'факт',    hint: 'факт или событие из книги/фильма',  placeholder: 'что зацепило' },
+};
+
+function buildThoughts(ctrl, f) {
+  if (!Array.isArray(current[f.id])) current[f.id] = [];
+
+  const wrap = document.createElement('div');
+  wrap.className = 'thought-wrap';
+
+  const list = document.createElement('div');
+  list.className = 'thought-list';
+
+  const drafts = document.createElement('div');
+  drafts.className = 'thought-drafts';
+
+  const bar = document.createElement('div');
+  bar.className = 'thought-bar';
+
+  /* список закреплённых мыслей */
+  const paint = () => {
+    list.innerHTML = '';
+    const items = current[f.id];
+    if (!items.length) {
+      const em = document.createElement('span');
+      em.className = 'ach-empty';
+      em.textContent = 'пусто';
+      list.appendChild(em);
+    }
+    items.forEach((t, i) => {
+      const kind = THOUGHT_KINDS[t.kind] ? t.kind : 'm';
+      const k = THOUGHT_KINDS[kind];
+      const row = document.createElement('div');
+      row.className = 'thought-item kind-' + kind;
+      row.innerHTML = `<span class="thought-kind" title="${esc(k.hint)}">${k.letter}</span>
+                       <span class="thought-text"></span>
+                       <span class="thought-remove" title="Убрать">×</span>`;
+      row.querySelector('.thought-text').textContent = t.text;
+      row.querySelector('.thought-remove').addEventListener('click', () => {
+        current[f.id].splice(i, 1);
+        paint();
+        updateSaveBtn();
+      });
+      list.appendChild(row);
+    });
+  };
+
+  /* поле ввода под кнопкой вида: ввод -> «закрепить» -> строка в списке */
+  const addDraft = (kind) => {
+    const k = THOUGHT_KINDS[kind];
+    const draft = document.createElement('div');
+    draft.className = 'thought-draft kind-' + kind;
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.placeholder = k.placeholder;
+    inp.maxLength = 500;
+
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'thought-ok';
+    ok.textContent = 'закрепить';
+    ok.title = 'Закрепить мысль (Enter)';
+
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'thought-cancel';
+    cancel.textContent = '×';
+    cancel.title = 'Отмена (Esc)';
+
+    const close = () => draft.remove();
+    const commit = () => {
+      const text = inp.value.trim();
+      if (!text) { inp.focus(); return; }
+      current[f.id].push({ id: 't' + uid(), kind, text });
+      close();
+      paint();
+      updateSaveBtn();
+    };
+
+    ok.addEventListener('click', commit);
+    cancel.addEventListener('click', close);
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); commit(); }
+      else if (e.key === 'Escape') close();
+    });
+
+    draft.appendChild(inp);
+    draft.appendChild(ok);
+    draft.appendChild(cancel);
+    drafts.appendChild(draft);
+    inp.focus();
+    draft.scrollIntoView({ block: 'nearest' });
+  };
+
+  /* три кнопки видов мыслей */
+  for (const kind of ['i', 'm', 'k']) {
+    const k = THOUGHT_KINDS[kind];
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'thought-btn kind-' + kind;
+    b.title = k.hint;
+    b.innerHTML = `<span class="thought-btn-letter">${k.letter}</span>
+                   <span class="thought-btn-label">${k.label}</span>`;
+    b.addEventListener('click', () => addDraft(kind));
+    bar.appendChild(b);
+  }
+
+  paint();
+  wrap.appendChild(list);
+  wrap.appendChild(drafts);
+  wrap.appendChild(bar);
+  ctrl.appendChild(wrap);
 }
 
 /* tri-state: null(—) -> true(✓) -> false(✗) -> null */
@@ -845,6 +979,18 @@ function fmtShortDate(iso) {
   return `${d} ${MONTHS[m - 1]}`;
 }
 
+/* все мысли периода по возрастанию даты: [{date, kind, text}] */
+function thoughtStats(recs) {
+  const out = [];
+  const asc = recs.slice().sort((a, b) => a.date.localeCompare(b.date));
+  for (const r of asc) {
+    const list = r.values.thoughts;
+    if (!Array.isArray(list)) continue;
+    for (const t of list) if (t && String(t.text).trim() !== '') out.push({ date: r.date, kind: t.kind, text: t.text });
+  }
+  return out;
+}
+
 /* сколько раз каждая добавка принята за период (value === true), по убыванию */
 function supplementStats(recs) {
   const counts = new Map();
@@ -897,6 +1043,24 @@ function renderPeriodSummary(container, recs) {
     ).join('');
     b0.innerHTML = `<span class="summary-label">Достижения за период (${achs.length}):</span><div class="ach-rows">${lines}</div>`;
     container.appendChild(b0);
+  }
+
+  // мысли периода — все, по возрастанию даты, с цветом вида (И/М/К)
+  const thinks = thoughtStats(recs);
+  if (thinks.length) {
+    const t0 = document.createElement('div');
+    t0.className = 'summary-block summary-thoughts';
+    const lines = thinks.map((t) => {
+      const kind = THOUGHT_KINDS[t.kind] ? t.kind : 'm';
+      const k = THOUGHT_KINDS[kind];
+      return `<span class="thought-item view kind-${kind}">
+                <span class="thought-date">${esc(fmtShortDate(t.date))}</span>
+                <span class="thought-kind" title="${esc(k.hint)}">${k.letter}</span>
+                <span class="thought-text">${esc(t.text)}</span>
+              </span>`;
+    }).join('');
+    t0.innerHTML = `<span class="summary-label">Мысли за период (${thinks.length}):</span><div class="thought-rows">${lines}</div>`;
+    container.appendChild(t0);
   }
 
   const supps = supplementStats(recs);
@@ -1001,7 +1165,7 @@ function renderDayDetail(r) {
     const item = document.createElement('div');
     item.className = 'detail-item';
     // многострочный текст и списки занимают всю ширину строки — под названием пункта
-    if (f.type === 'text' || f.type === 'list') item.classList.add('stacked');
+    if (f.type === 'text' || f.type === 'list' || f.type === 'thoughts') item.classList.add('stacked');
     item.innerHTML = `<span class="k">${esc(f.name)}</span><span class="v">${formatValue(f, r.values[id])}</span>`;
     grid.appendChild(item);
   }
@@ -1050,6 +1214,18 @@ function formatValue(f, val) {
     const list = Array.isArray(val) ? val.filter((t) => String(t).trim() !== '') : [];
     if (!list.length) return '<span class="em">—</span>';
     return `<span class="ach-view">${list.map((t) => `<span class="ach-chip view"><span class="ach-star">★</span><span class="ach-text">${esc(t)}</span></span>`).join('')}</span>`;
+  }
+  if (f.type === 'thoughts') {
+    const list = Array.isArray(val) ? val.filter((t) => t && String(t.text).trim() !== '') : [];
+    if (!list.length) return '<span class="em">—</span>';
+    return `<span class="thought-view">${list.map((t) => {
+      const kind = THOUGHT_KINDS[t.kind] ? t.kind : 'm';
+      const k = THOUGHT_KINDS[kind];
+      return `<span class="thought-item view kind-${kind}">
+                <span class="thought-kind" title="${esc(k.hint)}">${k.letter}</span>
+                <span class="thought-text">${esc(t.text)}</span>
+              </span>`;
+    }).join('')}</span>`;
   }
   if (val == null || val === '') return '<span class="em">—</span>';
   // текст выводим как есть — переносы строк сохраняются (white-space: pre-wrap в CSS)
@@ -1192,6 +1368,561 @@ function setupModal() {
   });
 }
 
+/* ================= АНАЛИЗ ЗА 3 МЕСЯЦА =================
+ * Отчёт по сохранённым дням за последние 90 дней.
+ * Связи считаются как корреляции Пирсона на личных данных: они показывают
+ * совпадение, а не причину, и на 30–90 днях вклад случайности заметный —
+ * поэтому рядом с каждой связью стоят n (дней) и p (шанс, что это случайность).
+ */
+
+const DEFAULT_ANALYSIS_DAYS = 90;
+
+/* окно анализа настраивается в панели и хранится в config.analysisDays */
+function analysisDays() {
+  const v = Number(state.config && state.config.analysisDays);
+  return v >= 7 && v <= 3650 ? Math.round(v) : DEFAULT_ANALYSIS_DAYS;
+}
+
+function isoShift(days) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+/* окно: последние 90 дней, середина окна — граница «было / стало» */
+function analysisBounds() {
+  return { from: isoShift(-(analysisDays() - 1)), to: todayLocal(), mid: isoShift(-Math.floor(analysisDays() / 2)) };
+}
+function analysisRecords() {
+  const { from } = analysisBounds();
+  return state.records.filter((r) => r.date >= from).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/* --- значения дня в едином виде (S = 12 у продуктивности, 6 у сна) --- */
+function prodVal(r) { const v = r.values.productivity; return v === 'S' ? 12 : (typeof v === 'number' ? v : null); }
+function sleepVal(r) { const v = r.values.sleep; return v === 'S' ? 6 : (typeof v === 'number' ? v : null); }
+function moodVal(r) { const v = r.values.mood; return typeof v === 'number' ? v : null; }
+function stepsVal(r) { const v = r.values.steps; return typeof v === 'number' ? v : null; }
+function absVal(r) { const v = r.values.abstinence; return typeof v === 'number' ? v : null; }
+function thoughtsOf(r) {
+  const list = r.values.thoughts;
+  return Array.isArray(list) ? list.filter((t) => t && String(t.text).trim() !== '') : [];
+}
+function suppCount(r) {
+  const s = r.values.supplements;
+  if (!s || typeof s !== 'object') return null;
+  let yes = 0, touched = false;
+  for (const id in s) {
+    if (s[id] !== null && s[id] !== undefined) touched = true;
+    if (s[id] === true) yes++;
+  }
+  return touched ? yes : null;
+}
+
+function avgN(list) {
+  const a = list.filter((v) => v != null);
+  return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+}
+
+/* корреляция Пирсона: r в [-1..1], n — сколько пар значений */
+function pearson(xs, ys) {
+  const n = xs.length;
+  if (n < 3) return { r: null, n };
+  const mx = xs.reduce((a, b) => a + b, 0) / n;
+  const my = ys.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = xs[i] - mx, dy = ys[i] - my;
+    sxy += dx * dy; sxx += dx * dx; syy += dy * dy;
+  }
+  if (!sxx || !syy) return { r: null, n };
+  return { r: sxy / Math.sqrt(sxx * syy), n };
+}
+function erf(x) {
+  const sign = x < 0 ? -1 : 1;
+  x = Math.abs(x);
+  const a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741,
+        a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
+  const t = 1 / (1 + p * x);
+  const y = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-x * x);
+  return sign * y;
+}
+/* p для корреляции: z-преобразование Фишера + нормальное приближение */
+function corrP(r, n) {
+  if (r == null || n < 4) return null;
+  const rr = Math.max(-0.9999, Math.min(0.9999, r));
+  const z = 0.5 * Math.log((1 + rr) / (1 - rr)) * Math.sqrt(Math.max(1, n - 3));
+  const cdf = 0.5 * (1 + erf(Math.abs(z) / Math.SQRT2));
+  return Math.max(0, Math.min(1, 2 * (1 - cdf)));
+}
+
+/* разбивка по условиям: сколько дней, средняя продуктивность и эмоции */
+function condRows(recs, keyFn, order) {
+  const map = new Map();
+  for (const r of recs) {
+    const k = keyFn(r);
+    if (k == null) continue;
+    if (!map.has(k)) map.set(k, { label: k, n: 0, P: [], M: [] });
+    const g = map.get(k);
+    g.n++;
+    const p = prodVal(r), m = moodVal(r);
+    if (p != null) g.P.push(p);
+    if (m != null) g.M.push(m);
+  }
+  const idx = (l) => { const i = order.indexOf(l); return i < 0 ? 999 : i; };
+  return [...map.values()]
+    .sort((a, b) => idx(a.label) - idx(b.label))
+    .map((g) => ({ label: g.label, n: g.n, prod: avgN(g.P), mood: avgN(g.M) }));
+}
+/* самая сильная разница между группами (не меньше 0.4 балла, в каждой группе >= 3 дней) */
+function contrast(rows, field) {
+  const ok = rows.filter((r) => r[field] != null && r.n >= 3);
+  if (ok.length < 2) return null;
+  const sorted = ok.slice().sort((a, b) => a[field] - b[field]);
+  const worst = sorted[0], best = sorted[sorted.length - 1];
+  const delta = best[field] - worst[field];
+  if (delta < 0.4) return null;
+  return { best, worst, delta };
+}
+
+function sleepBucket(r) {
+  const v = sleepVal(r);
+  if (v == null) return null;
+  if (v <= 2) return '1–2';
+  if (v < 4) return '3';
+  if (v < 5) return '4';
+  return '5+';
+}
+function thoughtBucket(r) {
+  const n = thoughtsOf(r).length;
+  if (n === 0) return '0';
+  if (n <= 2) return '1–2';
+  return '3+';
+}
+function terciles(vals) {
+  const s = vals.slice().sort((a, b) => a - b);
+  if (s.length < 6) return null;
+  return [s[Math.floor(s.length / 3)], s[Math.floor((2 * s.length) / 3)]];
+}
+
+/* недельные срезы для графиков и воздержания */
+function weekSeries(recs) {
+  const map = new Map();
+  for (const r of recs) {
+    const k = weekKey(r.date);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(r);
+  }
+  return [...map.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([key, list]) => {
+      const absList = list.map(absVal).filter((v) => v != null);
+      return {
+        key,
+        range: weekRange(list[0].date),
+        n: list.length,
+        prod: avgN(list.map(prodVal)),
+        mood: avgN(list.map(moodVal)),
+        sleep: avgN(list.map(sleepVal)),
+        steps: avgN(list.map(stepsVal)),
+        abst: avgN(absList),
+        absMax: absList.length ? Math.max(...absList) : null,
+      };
+    });
+}
+
+/* «было → стало»: средняя второй половины окна минус средняя первой */
+function trendDelta(recs, get) {
+  const b = analysisBounds();
+  const half = recs.filter((r) => r.date < b.mid);
+  const now = recs.filter((r) => r.date >= b.mid);
+  const x1 = avgN(half.map(get)), x2 = avgN(now.map(get));
+  if (x1 == null || x2 == null) return null;
+  if (half.filter((r) => get(r) != null).length < 3 || now.filter((r) => get(r) != null).length < 3) return null;
+  return x2 - x1;
+}
+function countTrend(recs, fn) {
+  const b = analysisBounds();
+  const half = recs.filter((r) => r.date < b.mid);
+  const now = recs.filter((r) => r.date >= b.mid);
+  if (half.length < 3 || now.length < 3) return null;
+  const a = half.reduce((s, r) => s + fn(r), 0) / half.length;
+  const c = now.reduce((s, r) => s + fn(r), 0) / now.length;
+  return c - a;
+}
+
+/* добавки: сколько дней приёма и как эти дни отличаются от дней без приёма */
+function suppRelations(recs) {
+  const out = [];
+  for (const it of allFields().supplements.items) {
+    const yes = [], no = [];
+    for (const r of recs) {
+      const v = r.values.supplements && r.values.supplements[it.id];
+      if (v === true) yes.push(r);
+      else if (v === false) no.push(r);
+    }
+    if (!yes.length) continue;
+    const rel = (get) => {
+      const a = avgN(yes.map(get)), b = avgN(no.map(get));
+      if (a == null || b == null) return null;
+      if (yes.filter((r) => get(r) != null).length < 3 || no.filter((r) => get(r) != null).length < 3) return null;
+      return a - b;
+    };
+    out.push({ id: it.id, name: it.name, yes: yes.length, no: no.length, prod: rel(prodVal), mood: rel(moodVal), sleep: rel(sleepVal) });
+  }
+  return out;
+}
+
+/* ---------- куски разметки отчёта ---------- */
+function anBlock(title, inner, note) {
+  return `<section class="an-block">
+    ${title ? `<h3 class="an-h">${esc(title)}</h3>` : ''}
+    ${inner}
+    ${note ? `<p class="an-note">${note}</p>` : ''}
+  </section>`;
+}
+
+function anCardHtml(label, value, opts) {
+  const o = opts || {};
+  let delta = '';
+  const up = o.delta > 0;
+  const txt = o.deltaFmt ? o.deltaFmt(Math.abs(o.delta)) : Math.abs(o.delta).toFixed(1);
+  if (o.delta != null && Math.abs(o.delta) >= 0.05 && txt !== '0' && txt !== '0.0') {
+    delta = `<span class="an-delta${o.neutral ? ' neutral' : up ? ' up' : ' down'}">${up ? '▲' : '▼'} ${txt}</span>`;
+  }
+  return `<div class="an-card">
+    <span class="an-k">${esc(label)}</span>
+    <span class="an-line">
+      <span class="an-v" style="color:${o.color || 'var(--text)'}">${esc(String(value))}</span>
+      ${delta}
+    </span>
+    ${o.sub ? `<span class="an-sub">${o.sub}</span>` : ''}
+  </div>`;
+}
+
+/* мини-график по неделям: своя шкала у каждого показателя */
+function anSparkRow(label, values, min, max, color, dec) {
+  const pts = [];
+  values.forEach((v, i) => { if (v != null) pts.push([i, v]); });
+  if (pts.length < 2) return '';
+  const W = 220, H = 34, pad = 4;
+  const denom = Math.max(1, values.length - 1);
+  const xy = pts.map(([i, v]) => {
+    const x = pad + (i / denom) * (W - pad * 2);
+    const t = Math.max(0, Math.min(1, (v - min) / ((max - min) || 1)));
+    const y = H - pad - t * (H - pad * 2);
+    return { x, y, v };
+  });
+  const line = xy.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const dots = xy.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2" fill="${color}"><title>${p.v.toFixed(dec)}</title></circle>`).join('');
+  const last = xy[xy.length - 1];
+  return `<div class="spark-row">
+    <span class="spark-label">${esc(label)}</span>
+    <svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+      <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+      ${dots}
+    </svg>
+    <span class="spark-last" style="color:${color}">${last.v.toFixed(dec)}</span>
+  </div>`;
+}
+
+function anWeekBars(weeks) {
+  const rows = weeks.filter((w) => w.abst != null);
+  if (!rows.length) return '<p class="an-note">Дни воздержания не отмечены.</p>';
+  const max = Math.max(...rows.map((w) => w.abst), 1);
+  return `<div class="an-weeks">${rows.map((w) => `<div class="an-week-row">
+      <span class="an-week-label">${esc(w.range)}</span>
+      <span class="an-bar"><span class="an-bar-fill" style="width:${Math.max(2, Math.round((w.abst / max) * 100))}%"></span></span>
+      <span class="an-week-val">${w.abst.toFixed(1)}${w.absMax != null && w.absMax !== w.abst ? ` <span class="an-week-max">макс ${w.absMax}</span>` : ''}</span>
+    </div>`).join('')}</div><p class="an-note">Средний счётчик воздержания за неделю; «макс» — наибольшее значение в неделе (серия сбрасывается, когда счётчик падает).</p>`;
+}
+
+/* ---------- сборка отчёта ---------- */
+function buildAnalysis() {
+  const recs = analysisRecords();
+  const bounds = analysisBounds();
+  const days = analysisDays();
+  if (!recs.length) {
+    return anBlock('', `<p class="an-note">За последние ${days} дней нет сохранённых дней (с ${esc(fmtDate(bounds.from))}). Как только наберётся 2–3 недели записей, отчёт станет осмысленным.</p>`);
+  }
+
+  /* ----- карточки показателей ----- */
+  const metrics = [
+    { key: 'prod',  label: 'Продуктивность', get: prodVal,  fmt: (v) => v.toFixed(1), color: (v) => prodColorAvg(v) },
+    { key: 'mood',  label: 'Эмоции',         get: moodVal,  fmt: (v) => v.toFixed(1), color: (v) => moodColorAvg(v) },
+    { key: 'sleep', label: 'Сон',            get: sleepVal, fmt: (v) => v.toFixed(1), color: () => '#7cb8ff' },
+    { key: 'steps', label: 'Шаги',           get: stepsVal, fmt: (v) => fmtNum(Math.round(v)), color: () => '#79e6b0' },
+  ];
+  const cards = metrics.map((m) => {
+    const vals = recs.map(m.get).filter((v) => v != null);
+    const avg = avgN(vals);
+    const d = trendDelta(recs, m.get);
+    return anCardHtml(m.label, avg == null ? '—' : m.fmt(avg), {
+      color: avg == null ? '#666' : m.color(avg),
+      delta: d,
+      deltaFmt: m.key === 'steps' ? (x) => fmtNum(Math.round(x)) : (x) => x.toFixed(1),
+      sub: `дней: ${vals.length}`,
+    });
+  });
+
+  const absVals = recs.map(absVal).filter((v) => v != null);
+  const abs = abstinenceStats(recs);
+  cards.push(anCardHtml('Воздержание', abs ? abs.avg.toFixed(1) : '—', {
+    color: '#c9a7ff',
+    sub: abs ? `серий: ${abs.series} · максимум: ${Math.max(...absVals)} дн.` : 'нет данных',
+  }));
+
+  const thTotal = recs.reduce((s, r) => s + thoughtsOf(r).length, 0);
+  const kinds = { i: 0, m: 0, k: 0 };
+  for (const r of recs) for (const t of thoughtsOf(r)) { const k = THOUGHT_KINDS[t.kind] ? t.kind : 'm'; kinds[k]++; }
+  cards.push(anCardHtml('Мысли', thTotal, {
+    color: '#e7e2f3',
+    delta: countTrend(recs, (r) => thoughtsOf(r).length),
+    neutral: true,
+    deltaFmt: (x) => x.toFixed(1),
+    sub: `И ${kinds.i} · М ${kinds.m} · К ${kinds.k} · ${(thTotal / recs.length).toFixed(1)} за день`,
+  }));
+
+  const achTotal = recs.reduce((s, r) => s + (Array.isArray(r.values.achievements)
+    ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0), 0);
+  cards.push(anCardHtml('Достижения', achTotal, {
+    color: '#facc15',
+    delta: countTrend(recs, (r) => (Array.isArray(r.values.achievements) ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0)),
+    neutral: true,
+    deltaFmt: (x) => x.toFixed(1),
+    sub: `${(achTotal / recs.length).toFixed(1)} за день`,
+  }));
+
+  /* ----- что стало лучше / хуже ----- */
+  const trends = [];
+  for (const m of metrics) {
+    const d = trendDelta(recs, m.get);
+    if (d == null) continue;
+    const min = m.key === 'steps' ? 300 : 0.3;
+    if (Math.abs(d) < min) continue;
+    const txt = m.key === 'steps' ? fmtNum(Math.round(Math.abs(d))) : Math.abs(d).toFixed(1);
+    trends.push(`<li class="an-trend ${d > 0 ? 'up' : 'down'}"><b>${esc(m.label)}</b>: ${d > 0 ? '+' : '−'}${txt} — ${d > 0 ? 'стало лучше' : 'стало хуже'}</li>`);
+  }
+  const thTrend = countTrend(recs, (r) => thoughtsOf(r).length);
+  if (thTrend != null && Math.abs(thTrend) >= 0.3) {
+    trends.push(`<li class="an-trend neutral"><b>Мысли в день</b>: ${thTrend > 0 ? '+' : '−'}${Math.abs(thTrend).toFixed(1)} — ${thTrend > 0 ? 'записываешь больше' : 'записываешь меньше'}</li>`);
+  }
+  const achTrend = countTrend(recs, (r) => (Array.isArray(r.values.achievements) ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0));
+  if (achTrend != null && Math.abs(achTrend) >= 0.3) {
+    trends.push(`<li class="an-trend neutral"><b>Достижения в день</b>: ${achTrend > 0 ? '+' : '−'}${Math.abs(achTrend).toFixed(1)} — ${achTrend > 0 ? 'больше' : 'меньше'}</li>`);
+  }
+  const trendHtml = trends.length
+    ? `<ul class="an-trends">${trends.join('')}</ul>`
+    : '<p class="an-note">Заметных сдвигов между первой и второй половиной окна нет.</p>';
+
+  /* ----- динамика по неделям ----- */
+  const weeks = weekSeries(recs);
+  const maxSteps = Math.max(1, ...weeks.map((w) => w.steps || 0));
+  const maxAbs = Math.max(1, ...weeks.map((w) => w.abst || 0));
+  const sparks = [
+    anSparkRow('Продуктивность', weeks.map((w) => w.prod), 1, 12, '#b06bff', 1),
+    anSparkRow('Эмоции', weeks.map((w) => w.mood), 1, 5, '#ff4fa3', 1),
+    anSparkRow('Сон', weeks.map((w) => w.sleep), 1, 6, '#7cb8ff', 1),
+    anSparkRow('Шаги', weeks.map((w) => w.steps), 0, maxSteps, '#79e6b0', 0),
+    anSparkRow('Воздержание', weeks.map((w) => w.abst), 0, maxAbs, '#c9a7ff', 1),
+  ].filter(Boolean).join('');
+  const dynHtml = sparks
+    ? `<div class="spark-grid">${sparks}</div><p class="an-note">Точка — неделя, справа последнее значение. Шкала у каждого показателя своя.</p>`
+    : '<p class="an-note">Для графика нужно минимум две недели с данными.</p>';
+
+  /* ----- взаимосвязи ----- */
+  const corrDefs = [
+    { a: 'Сон', b: 'Продуктивность', x: sleepVal, y: prodVal },
+    { a: 'Сон', b: 'Эмоции', x: sleepVal, y: moodVal },
+    { a: 'Шаги', b: 'Продуктивность', x: stepsVal, y: prodVal },
+    { a: 'Шаги', b: 'Эмоции', x: stepsVal, y: moodVal },
+    { a: 'Воздержание', b: 'Продуктивность', x: absVal, y: prodVal },
+    { a: 'Мысли за день', b: 'Эмоции', x: (r) => thoughtsOf(r).length, y: moodVal },
+    { a: 'Мысли за день', b: 'Продуктивность', x: (r) => thoughtsOf(r).length, y: prodVal },
+    { a: 'Число добавок', b: 'Сон', x: suppCount, y: sleepVal },
+  ];
+  const corrRows = corrDefs.map((d) => {
+    const xs = [], ys = [];
+    for (const r of recs) {
+      const x = d.x(r), y = d.y(r);
+      if (x != null && y != null) { xs.push(x); ys.push(y); }
+    }
+    const { r, n } = pearson(xs, ys);
+    const p = corrP(r, n);
+    let verdict, cls;
+    if (r == null || n < 6) { verdict = 'мало данных'; cls = 'weak'; }
+    else {
+      const a = Math.abs(r);
+      if (a < 0.15) { verdict = 'связи не видно'; cls = 'weak'; }
+      else {
+        const strength = a >= 0.5 ? 'сильная' : a >= 0.3 ? 'заметная' : 'слабая';
+        verdict = `${strength} ${r > 0 ? 'положительная' : 'обратная'}`;
+        cls = a >= 0.3 && p != null && p < 0.15 ? 'strong' : 'mid';
+      }
+    }
+    const rTxt = r == null ? '—' : (r > 0 ? '+' : '−') + Math.abs(r).toFixed(2);
+    const pTxt = p == null ? '—' : p < 0.001 ? '<0.001' : p.toFixed(3);
+    return `<tr>
+      <td>${esc(d.a)} → ${esc(d.b)}</td>
+      <td class="an-num">${rTxt}</td>
+      <td class="an-num">${n}</td>
+      <td class="an-num">${pTxt}</td>
+      <td class="an-verdict ${cls}">${verdict}</td>
+    </tr>`;
+  }).join('');
+  const corrHtml = `<div class="an-scroll"><table class="an-table">
+      <thead><tr><th>Связь</th><th>r</th><th>дней</th><th>p</th><th>что видно</th></tr></thead>
+      <tbody>${corrRows}</tbody>
+    </table></div>
+    <p class="an-note">r — сила и направление связи (−1…+1). p — шанс увидеть такую связь случайно: меньше 0.05 — обычно считают надёжной, 0.05–0.15 — намёк. На десятках дней даже заметная связь может быть совпадением.</p>`;
+
+  /* ----- условия: где продуктивность и эмоции выше/ниже ----- */
+  const sleepRows = condRows(recs, sleepBucket, ['1–2', '3', '4', '5+']);
+  const thRows = condRows(recs, thoughtBucket, ['0', '1–2', '3+']);
+
+  const stVals = recs.map(stepsVal).filter((v) => v != null);
+  const terc = terciles(stVals);
+  let stepsRows = null, stepsOrder = null;
+  if (terc) {
+    const [t1, t2] = terc;
+    stepsOrder = [`≤ ${fmtNum(Math.round(t1))}`, `${fmtNum(Math.round(t1))}–${fmtNum(Math.round(t2))}`, `≥ ${fmtNum(Math.round(t2))}`];
+    stepsRows = condRows(recs, (r) => {
+      const v = stepsVal(r);
+      if (v == null) return null;
+      if (v < t1) return stepsOrder[0];
+      if (v < t2) return stepsOrder[1];
+      return stepsOrder[2];
+    }, stepsOrder);
+  }
+
+  const condTable = (title, rows) => {
+    if (!rows || !rows.length) return '';
+    const body = rows.map((r) => `<tr>
+      <td>${esc(r.label)}</td>
+      <td class="an-num">${r.n}</td>
+      <td class="an-num" style="color:${r.prod == null ? 'var(--muted)' : prodColorAvg(r.prod)}">${r.prod == null ? '—' : r.prod.toFixed(1)}</td>
+      <td class="an-num" style="color:${r.mood == null ? 'var(--muted)' : moodColorAvg(r.mood)}">${r.mood == null ? '—' : r.mood.toFixed(1)}</td>
+    </tr>`).join('');
+    return `<div class="an-cond">
+      <span class="an-sub-h">${esc(title)}</span>
+      <table class="an-table compact">
+        <thead><tr><th>условие</th><th>дней</th><th>продукт.</th><th>эмоции</th></tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+    </div>`;
+  };
+  const condHtml = [condTable('Сон', sleepRows), condTable('Шаги', stepsRows), condTable('Мысли за день', thRows)].filter(Boolean).join('')
+    || '<p class="an-note">Пока мало дней с заполненными показателями.</p>';
+
+  /* ----- добавки ----- */
+  const supps = suppRelations(recs);
+  const suppHtml = supps.length
+    ? `<div class="an-supps">${supps.map((s) => {
+        const pct = Math.round((s.yes / (s.yes + s.no || 1)) * 100);
+        const rels = [
+          s.prod != null ? `<span class="an-rel ${s.prod > 0 ? 'up' : 'down'}">продукт. ${s.prod > 0 ? '+' : '−'}${Math.abs(s.prod).toFixed(1)}</span>` : '',
+          s.mood != null ? `<span class="an-rel ${s.mood > 0 ? 'up' : 'down'}">эмоции ${s.mood > 0 ? '+' : '−'}${Math.abs(s.mood).toFixed(1)}</span>` : '',
+          s.sleep != null ? `<span class="an-rel ${s.sleep > 0 ? 'up' : 'down'}">сон ${s.sleep > 0 ? '+' : '−'}${Math.abs(s.sleep).toFixed(1)}</span>` : '',
+        ].filter(Boolean).join('');
+        return `<div class="an-supp">
+          <span class="an-supp-name">${esc(s.name)}</span>
+          <span class="an-supp-days">${s.yes} дн.${s.no ? ` · ${pct}%` : ''}</span>
+          ${rels || '<span class="an-rel weak">мало данных для сравнения</span>'}
+        </div>`;
+      }).join('')}</div>
+      <p class="an-note">Сравнение дней приёма и дней без приёма. Для сравнения нужно минимум 3 дня в обеих группах.</p>`
+    : '<p class="an-note">За период нет отмеченных добавок.</p>';
+
+  /* ----- рекомендации ----- */
+  const tips = [];
+  const slP = contrast(sleepRows, 'prod');
+  if (slP) tips.push(`<b>Сон и продуктивность.</b> При сне ${esc(slP.best.label)} продуктивность в среднем ${slP.best.prod.toFixed(1)} против ${slP.worst.prod.toFixed(1)} при сне ${esc(slP.worst.label)} (+${slP.delta.toFixed(1)}). ${slP.best.label === '5+' ? 'Выигрыш даёт сон 5 и выше (включая ранг S).' : `Выигрыш даёт сон ${esc(slP.best.label)}.`}`);
+  const slM = contrast(sleepRows, 'mood');
+  if (slM) tips.push(`<b>Сон и эмоции.</b> При сне ${esc(slM.best.label)} эмоции ${slM.best.mood.toFixed(1)} против ${slM.worst.mood.toFixed(1)} при сне ${esc(slM.worst.label)} (+${slM.delta.toFixed(1)}).`);
+  if (stepsRows) {
+    const stP = contrast(stepsRows, 'prod');
+    if (stP) tips.push(`<b>Шаги.</b> В дни «${esc(stP.best.label)}» продуктивность ${stP.best.prod.toFixed(1)} против ${stP.worst.prod.toFixed(1)} в дни «${esc(stP.worst.label)}» (+${stP.delta.toFixed(1)}). ${stP.best.label.startsWith('≥') ? `То есть полезно не опускаться ниже ${esc(stP.best.label.slice(2))} шагов.` : `То есть полезно держаться в диапазоне ${esc(stP.best.label)} шагов.`}`);
+    const stM = contrast(stepsRows, 'mood');
+    if (stM) tips.push(`<b>Шаги и эмоции.</b> В дни «${esc(stM.best.label)}» эмоции выше на ${stM.delta.toFixed(1)} (${stM.best.mood.toFixed(1)} против ${stM.worst.mood.toFixed(1)}).`);
+  }
+  const thM = contrast(thRows, 'mood');
+  if (thM) tips.push(`<b>Мысли.</b> В дни с ${esc(thM.best.label)} записанными мыслями эмоции ${thM.best.mood.toFixed(1)} против ${thM.worst.mood.toFixed(1)} в дни с ${esc(thM.worst.label)} (+${thM.delta.toFixed(1)}).`);
+  const suppHits = [];
+  for (const s of supps) {
+    if (s.prod != null && s.prod >= 0.5) suppHits.push({ s, field: 'продуктивность', d: s.prod });
+    if (s.mood != null && s.mood >= 0.5) suppHits.push({ s, field: 'эмоции', d: s.mood });
+  }
+  suppHits.sort((a, b) => b.d - a.d);
+  if (suppHits.length) {
+    const h = suppHits[0];
+    tips.push(`<b>${esc(h.s.name)}.</b> В дни приёма ${h.field} выше на +${h.d.toFixed(1)} (${h.s.yes} дн. приёма против ${h.s.no} без).`);
+  }
+  const badSupp = supps.filter((s) => s.sleep != null && s.sleep <= -0.4).sort((a, b) => a.sleep - b.sleep)[0];
+  if (badSupp) {
+    tips.push(`<b>${esc(badSupp.name)} и сон.</b> В дни приёма сон ниже на −${Math.abs(badSupp.sleep).toFixed(1)} — стоит проверить, не поздно ли приём.`);
+  }
+  const prodTrend = trendDelta(recs, prodVal);
+  if (prodTrend != null && prodTrend <= -0.4) {
+    tips.push(`<b>Тренд.</b> Продуктивность во второй половине окна ниже на ${Math.abs(prodTrend).toFixed(1)}. Посмотрите, что изменилось: сон, шаги, добавки.`);
+  }
+  if (recs.length < 21) {
+    tips.push(`<b>Мало данных.</b> За окно ${recs.length} дн. — выводы ориентировочные: для устойчивых связей нужно 4–6 недель подряд и лучше 20+ дней в каждой сравниваемой группе.`);
+  }
+  const tipsHtml = tips.length
+    ? `<ul class="an-tips">${tips.slice(0, 6).map((t) => `<li>${t}</li>`).join('')}</ul>`
+    : '<p class="an-note">Пока нет условий, которые заметно сдвигают продуктивность или эмоции. Нужно больше дней с разными значениями сна, шагов и добавок.</p>';
+
+  /* ----- итоговая сборка ----- */
+  const coverage = `${recs.length} из ${days} дней`;
+  return [
+    anBlock('', `<p class="an-note">Окно: ${esc(fmtDate(bounds.from))} — ${esc(fmtDate(bounds.to))} · дней с записями: <b>${coverage}</b> · недель: ${weeks.length}</p>`),
+    anBlock('Показатели за период', `<div class="an-cards">${cards.join('')}</div>
+      <p class="an-note">▲▼ — сравнение второй половины окна с первой. Цвет значения — та же шкала, что в дневнике.</p>`),
+    anBlock('Что стало лучше, что хуже', trendHtml),
+    anBlock('Динамика по неделям', dynHtml),
+    anBlock('Взаимосвязи', corrHtml),
+    anBlock('Где продуктивность и эмоции выше', condHtml),
+    anBlock('Добавки за период', suppHtml),
+    anBlock('Воздержание по неделям', anWeekBars(weeks)),
+    anBlock('Рекомендации', tipsHtml, 'Это наблюдения по вашим записям, а не доказанная причинность. Проверять так: менять одно условие за раз (например, сон) и смотреть, держится ли сдвиг 2–3 недели.'),
+  ].join('');
+}
+
+function renderAnalysis() { $('#analysisBody').innerHTML = buildAnalysis(); }
+function closeAnalysis() { $('#analysisOverlay').classList.add('hidden'); }
+
+/* активная кнопка окна анализа */
+function paintWindowSwitch() {
+  const wrap = $('#windowSwitch');
+  if (!wrap) return;
+  const days = analysisDays();
+  wrap.querySelectorAll('button[data-days]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.days) === days);
+  });
+}
+
+function setupAnalysis() {
+  $('#analysisBtn').addEventListener('click', () => {
+    paintWindowSwitch();
+    renderAnalysis();
+    $('#analysisOverlay').classList.remove('hidden');
+  });
+  $('#windowSwitch').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-days]');
+    if (!btn) return;
+    state.config.analysisDays = Number(btn.dataset.days);
+    paintWindowSwitch();
+    renderAnalysis();
+    await saveConfig();
+  });
+  $('#analysisClose').addEventListener('click', closeAnalysis);
+  $('#analysisOverlay').addEventListener('click', (e) => {
+    if (e.target === $('#analysisOverlay')) closeAnalysis();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#analysisOverlay').classList.contains('hidden')) closeAnalysis();
+  });
+}
+
 /* ================= СТАРТ ================= */
 async function init() {
   const orderChanged = await loadData();
@@ -1205,6 +1936,7 @@ async function init() {
   setupViewSwitch();
   setupTemplateToggle();
   setupModal();
+  setupAnalysis();
   renderForm();
   renderHistory();
 }

@@ -71,6 +71,32 @@
     </section>
   </main>
 
+  <!-- АНАЛИЗ: кнопка сбоку + выдвижная панель -->
+  <button class="side-tab" id="analysisBtn" type="button" title="Анализ записей: связи и рекомендации">Анализ</button>
+
+  <div class="drawer-overlay hidden" id="analysisOverlay">
+    <aside class="drawer" id="analysisPanel" role="dialog" aria-modal="true" aria-labelledby="analysisTitle">
+      <div class="drawer-head">
+        <div>
+          <h2 id="analysisTitle">Анализ</h2>
+          <p class="drawer-sub">связи в ваших записях и что с ними делать</p>
+        </div>
+        <button id="analysisClose" class="ghost small" type="button">закрыть</button>
+      </div>
+      <div class="window-row">
+        <span class="window-label">Окно:</span>
+        <div class="window-switch" id="windowSwitch">
+          <button data-days="30" type="button">30 дн</button>
+          <button data-days="90" type="button">90 дн</button>
+          <button data-days="180" type="button">180 дн</button>
+          <button data-days="365" type="button">год</button>
+          <button data-days="3650" type="button">всё</button>
+        </div>
+      </div>
+      <div class="drawer-body" id="analysisBody"></div>
+    </aside>
+  </div>
+
   <!-- модальное подтверждение -->
   <div class="modal-overlay hidden" id="modal">
     <div class="modal">
