@@ -177,8 +177,15 @@ function fieldColor(f, v) {
   return prodColor(v);
 }
 
-/* ограничение сладкого: 1 — без контроля (красный) ... 5 — без сладкого (зелёный) */
-const SUGAR_COLORS = { 1: [239, 68, 68], 2: [249, 115, 22], 3: [250, 204, 21], 4: [52, 211, 153], 5: [19, 236, 19] };
+/* ограничение сладкого: 1 — серый, 2 — серо-голубой, 3 — светло-голубой,
+ * 4 — яркий голубой, 5 — белоснежный с голубым сиянием (вид задаёт CSS .sugar-snow) */
+const SUGAR_COLORS = {
+  1: [138, 143, 155],
+  2: [116, 142, 178],
+  3: [124, 198, 255],
+  4: [41, 163, 255],
+  5: [244, 250, 255],
+};
 function sugarColor(v) {
   const c = SUGAR_COLORS[v];
   return c ? `rgb(${c[0]},${c[1]},${c[2]})` : '#555';
@@ -362,10 +369,19 @@ function buildInt(ctrl, f) {
           const c = fieldColor(f, v);
           // у эмоциональной оценки и сладкого цвет виден и на невыбранных кнопках — это сама шкала
           const tint = f.palette === 'mood' || f.palette === 'sugar';
-          b.style.background = on ? c : '';
-          b.style.borderColor = (on || tint) ? c : '';
-          b.style.color = on ? '#0b0b12' : (tint ? c : '');
-          b.style.boxShadow = on ? `0 0 16px ${c}` : '';
+          const snow = f.palette === 'sugar' && v === 5;   // белоснежная кнопка: вид задаёт CSS
+          b.classList.toggle('sugar-snow', snow);
+          if (snow) {
+            b.style.background = '';
+            b.style.borderColor = '';
+            b.style.color = '';
+            b.style.boxShadow = '';
+          } else {
+            b.style.background = on ? c : '';
+            b.style.borderColor = (on || tint) ? c : '';
+            b.style.color = on ? '#0b0b12' : (tint ? c : '');
+            b.style.boxShadow = on ? `0 0 16px ${c}` : '';
+          }
         }
       };
       b.addEventListener('click', () => {
@@ -1821,28 +1837,6 @@ function buildAnalysis() {
     sub: `${(achTotal / recs.length).toFixed(1)} за день`,
   }));
 
-  /* ----- что стало лучше / хуже ----- */
-  const trends = [];
-  for (const m of metrics) {
-    const d = trendDelta(recs, m.get);
-    if (d == null) continue;
-    const min = m.key === 'steps' ? 300 : 0.3;
-    if (Math.abs(d) < min) continue;
-    const txt = m.key === 'steps' ? fmtNum(Math.round(Math.abs(d))) : Math.abs(d).toFixed(1);
-    trends.push(`<li class="an-trend ${d > 0 ? 'up' : 'down'}"><b>${esc(m.label)}</b>: ${d > 0 ? '+' : '−'}${txt} — ${d > 0 ? 'стало лучше' : 'стало хуже'}</li>`);
-  }
-  const thTrend = countTrend(recs, (r) => thoughtsOf(r).length);
-  if (thTrend != null && Math.abs(thTrend) >= 0.3) {
-    trends.push(`<li class="an-trend neutral"><b>Мысли в день</b>: ${thTrend > 0 ? '+' : '−'}${Math.abs(thTrend).toFixed(1)} — ${thTrend > 0 ? 'записываешь больше' : 'записываешь меньше'}</li>`);
-  }
-  const achTrend = countTrend(recs, (r) => (Array.isArray(r.values.achievements) ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0));
-  if (achTrend != null && Math.abs(achTrend) >= 0.3) {
-    trends.push(`<li class="an-trend neutral"><b>Достижения в день</b>: ${achTrend > 0 ? '+' : '−'}${Math.abs(achTrend).toFixed(1)} — ${achTrend > 0 ? 'больше' : 'меньше'}</li>`);
-  }
-  const trendHtml = trends.length
-    ? `<ul class="an-trends">${trends.join('')}</ul>`
-    : '<p class="an-note">Заметных сдвигов между первой и второй половиной окна нет.</p>';
-
   /* ----- динамика по неделям ----- */
   const weeks = weekSeries(recs);
   const maxSteps = Math.max(1, ...weeks.map((w) => w.steps || 0));
@@ -2039,7 +2033,6 @@ function buildAnalysis() {
     anBlock('', `<p class="an-note">Окно: ${winTxt} · записи: ${esc(span)} · дней с записями: <b>${coverage}</b> · недель: ${weeks.length}</p>`),
     anBlock('Показатели за период', `<div class="an-cards">${cards.join('')}</div>
       <p class="an-note">▲▼ — сравнение второй половины периода записей с первой. Цвет значения — та же шкала, что в дневнике.</p>`),
-    anBlock('Что стало лучше, что хуже', trendHtml),
     anBlock('Динамика по неделям', dynHtml),
     anBlock('Взаимосвязи', corrHtml),
     anBlock('Добавки и продуктивность', suppCorrHtml),

@@ -288,6 +288,23 @@ textarea { width: 100%; resize: vertical; min-height: 64px; }
   80%      { transform: translateX(-47%) scaleX(1.06) scaleY(1.15) skewX(-4deg); opacity: .85; }
 }
 
+/* «Ограничение сладкого»: 5 — белоснежная кнопка с лёгким голубым сиянием */
+.val-btn.sugar-snow {
+  border-color: #e6f3ff;
+  color: #f6fbff;
+  background: radial-gradient(circle at 50% 42%, rgba(255,255,255,.16), rgba(255,255,255,.02) 72%);
+  text-shadow: 0 0 6px rgba(190,230,255,.95), 0 0 14px rgba(120,190,255,.6);
+  box-shadow: 0 0 10px rgba(170,220,255,.35), inset 0 0 10px rgba(215,240,255,.14);
+}
+.val-btn.sugar-snow:hover { border-color: #fff; box-shadow: 0 0 16px rgba(190,230,255,.55); }
+.val-btn.sugar-snow.active {
+  border-color: #fff;
+  color: #0a1622;
+  background: radial-gradient(circle at 50% 42%, #ffffff 0%, #f4faff 55%, #d8ecff 100%);
+  text-shadow: none;
+  box-shadow: 0 0 14px rgba(220,242,255,.9), 0 0 30px rgba(120,190,255,.55);
+}
+
 /* бейдж ранга S в истории (день/среднее) — то же тёмно-алое ядро, ровное свечение без морганий */
 .badge.prod-s {
   color: #fff5f0;
@@ -913,18 +930,6 @@ button { font-family: inherit; }
 .an-delta.up { color: #34d399; }
 .an-delta.down { color: #f87171; }
 .an-delta.neutral { color: var(--muted); }
-
-.an-trends { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.an-trend {
-  padding: 9px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: rgba(255,255,255,.02);
-  font-size: 14px;
-}
-.an-trend.up { border-color: rgba(52,211,153,.4); background: rgba(52,211,153,.07); }
-.an-trend.down { border-color: rgba(248,113,113,.4); background: rgba(248,113,113,.07); }
-.an-trend.neutral { border-color: var(--line); }
 
 .spark-grid { display: flex; flex-direction: column; gap: 8px; }
 .spark-row {
