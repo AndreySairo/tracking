@@ -1922,9 +1922,16 @@ function buildAnalysis() {
   const suppHtml = supps.length
     ? `<div class="an-supps">${supps.map((s) => {
         const pct = Math.round((s.yes / (s.yes + s.no || 1)) * 100);
-        const rel = (v, word) => (v != null && Math.abs(v) >= 0.2
-          ? `<span class="an-rel ${v > 0 ? 'up' : 'down'}">${word} ${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}</span>`
-          : '');
+        /* показываем все три сравнения, даже мелкие: раньше разница < 0.2 просто исчезала,
+         * и казалось, что «отличается только сон» */
+        const rel = (v, word) => {
+          if (v == null) return '';
+          const abs = Math.abs(v);
+          const shown = Number(abs.toFixed(2));      // сверяем порог с тем, что видно на экране
+          const strong = shown >= 0.2;
+          const txt = shown === 0 ? '0.00' : `${v > 0 ? '+' : '−'}${abs.toFixed(2)}`;
+          return `<span class="an-rel ${strong ? (v > 0 ? 'up' : 'down') : 'weak'}">${word} ${txt}</span>`;
+        };
         const rels = [rel(s.prod, 'продукт.'), rel(s.mood, 'эмоции'), rel(s.sleep, 'сон')].filter(Boolean).join('');
         const enough = s.no >= 3;
         return `<div class="an-supp">
@@ -1933,7 +1940,7 @@ function buildAnalysis() {
           ${rels || `<span class="an-rel weak">${enough ? 'разницы почти нет' : 'мало данных для сравнения'}</span>`}
         </div>`;
       }).join('')}</div>
-      <p class="an-note">Сравнение дней приёма и дней без приёма. Для сравнения нужно минимум 3 дня в обеих группах.</p>`
+      <p class="an-note">Сравнение дней приёма и дней без приёма. Приглушённые значения — разница меньше 0.2 балла, то есть в пределах шума. Для сравнения нужно минимум 3 дня в обеих группах.</p>`
     : '<p class="an-note">За период нет отмеченных добавок.</p>';
 
   /* ----- рекомендации ----- */
