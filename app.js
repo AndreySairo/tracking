@@ -1041,7 +1041,9 @@ function countColor(count, min, max) {
 }
 
 /* воздержание за период: сумма максимумов каждой серии (всего дней воздержания).
- * Серия заканчивается, когда число не выросло (стало <= предыдущего) — берём пик предыдущей. */
+ * Серия заканчивается, когда число не выросло (стало <= предыдущего) — берём пик предыдущей.
+ * avg — средняя длина серии (для справки); в карточках и графиках используется средний
+ * счётчик по дням, чтобы числа рядом были про одно и то же. */
 function abstinenceStats(recs) {
   const seq = recs.slice()
     .sort((a, b) => a.date.localeCompare(b.date))   // по возрастанию даты
@@ -1107,7 +1109,7 @@ function renderPeriodSummary(container, recs) {
   container.appendChild(b1);
 
   const sleep = avgSleep(recs);
-  const abs = abstinenceStats(recs);
+  const absAvg = avgN(recs.map(absVal));      // средний счётчик по дням — как в графике и недельных полосках
   const steps = avgSteps(recs);
   const mood = avgMood(recs);
   const stat = (label, val) => `<span class="summary-label">${label}</span> <b>${val}</b>`;
@@ -1119,7 +1121,7 @@ function renderPeriodSummary(container, recs) {
   b2.innerHTML = [
     stat('Сон в среднем:', sleep == null ? '—' : sleep.toFixed(1)),
     moodStat,
-    stat('Воздержание в среднем:', abs ? abs.avg.toFixed(1) : '—'),
+    stat('Воздержание в среднем:', absAvg == null ? '—' : absAvg.toFixed(1)),
     stat('Шаги в среднем:', steps == null ? '—' : fmtNum(steps)),
   ].join('<span class="sep">·</span>');
   container.appendChild(b2);
@@ -1750,11 +1752,14 @@ function buildAnalysis() {
     });
   });
 
+  /* воздержание: в карточке — тот же средний счётчик по дням, что в графике и недельных
+   * полосках, иначе рядом стояли разные числа (средняя длина серии ≠ средний счётчик) */
   const absVals = recs.map(absVal).filter((v) => v != null);
+  const absAvg = avgN(absVals);
   const abs = abstinenceStats(recs);
-  cards.push(anCardHtml('Воздержание', abs ? abs.avg.toFixed(1) : '—', {
+  cards.push(anCardHtml('Воздержание', absAvg == null ? '—' : absAvg.toFixed(1), {
     color: '#c9a7ff',
-    sub: abs ? `серий: ${abs.series} · максимум: ${Math.max(...absVals)} дн.` : 'нет данных',
+    sub: abs ? `средний счётчик по дням · серий: ${abs.series} · максимум: ${Math.max(...absVals)} дн.` : 'нет данных',
   }));
 
   const thTotal = recs.reduce((s, r) => s + thoughtsOf(r).length, 0);
