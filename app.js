@@ -1162,6 +1162,18 @@ function renderDayRow(r) {
     s.textContent = `★ ${achCount}`;
     head.appendChild(s);
   }
+  // пометка числа мыслей за день; цвет — по преобладающему виду (И/М/К)
+  const thoughts = thoughtsOf(r);
+  if (thoughts.length) {
+    const counts = { i: 0, m: 0, k: 0 };
+    for (const t of thoughts) counts[THOUGHT_KINDS[t.kind] ? t.kind : 'm']++;
+    const kind = counts.i >= counts.m && counts.i >= counts.k ? 'i' : counts.m >= counts.k ? 'm' : 'k';
+    const s = document.createElement('span');
+    s.className = 'row-thoughts kind-' + kind;
+    s.title = `Мыслей: ${thoughts.length} (И ${counts.i} · М ${counts.m} · К ${counts.k})`;
+    s.textContent = `✎ ${thoughts.length}`;
+    head.appendChild(s);
+  }
   if (r.values.mood != null) {
     const dot = document.createElement('span');
     dot.className = 'mood-dot';
@@ -1416,9 +1428,9 @@ function isoShift(days) {
   d.setDate(d.getDate() + days);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
-/* окно: последние 90 дней, середина окна — граница «было / стало» */
+/* окно: последние N дней (N настраивается в панели) */
 function analysisBounds() {
-  return { from: isoShift(-(analysisDays() - 1)), to: todayLocal(), mid: isoShift(-Math.floor(analysisDays() / 2)) };
+  return { from: isoShift(-(analysisDays() - 1)), to: todayLocal() };
 }
 function analysisRecords() {
   const { from } = analysisBounds();
@@ -1589,18 +1601,32 @@ function weekSeries(recs) {
 
 /* «было → стало»: средняя второй половины окна минус средняя первой */
 function trendDelta(recs, get) {
-  const b = analysisBounds();
-  const half = recs.filter((r) => r.date < b.mid);
-  const now = recs.filter((r) => r.date >= b.mid);
-  const x1 = avgN(half.map(get)), x2 = avgN(now.map(get));
-  if (x1 == null || x2 == null) return null;
-  if (half.filter((r) => get(r) != null).length < 3 || now.filter((r) => get(r) != null).length < 3) return null;
-  return x2 - x1;
+  const h = halfAverages(recs, get);
+  if (h.first == null || h.second == null) return null;
+  return h.second - h.first;
+}
+
+/* половины периода записей: делим по медианной дате, чтобы в режиме «всё»
+ * и при редких записях обе половины были заполнены */
+function splitHalves(recs) {
+  if (!recs.length) return [[], []];
+  const dates = recs.map((r) => r.date).sort();
+  const mid = dates[Math.floor(dates.length / 2)];
+  return [recs.filter((r) => r.date < mid), recs.filter((r) => r.date >= mid)];
+}
+
+/* средние по половинам периода записей (то же деление, что у ▲▼ в карточках) */
+function halfAverages(recs, get) {
+  const [half, now] = splitHalves(recs);
+  const first = avgN(half.map(get)), second = avgN(now.map(get));
+  if (first == null || second == null) return { first: null, second: null };
+  if (half.filter((r) => get(r) != null).length < 3 || now.filter((r) => get(r) != null).length < 3) {
+    return { first: null, second: null };
+  }
+  return { first, second };
 }
 function countTrend(recs, fn) {
-  const b = analysisBounds();
-  const half = recs.filter((r) => r.date < b.mid);
-  const now = recs.filter((r) => r.date >= b.mid);
+  const [half, now] = splitHalves(recs);
   if (half.length < 3 || now.length < 3) return null;
   const a = half.reduce((s, r) => s + fn(r), 0) / half.length;
   const c = now.reduce((s, r) => s + fn(r), 0) / now.length;
@@ -1656,8 +1682,9 @@ function anCardHtml(label, value, opts) {
   </div>`;
 }
 
-/* мини-график по неделям: своя шкала у каждого показателя */
-function anSparkRow(label, values, min, max, color, dec) {
+/* мини-график по неделям: своя шкала у каждого показателя;
+ * слева — среднее первой половины окна, справа — второй */
+function anSparkRow(label, values, min, max, color, dec, halves) {
   const pts = [];
   values.forEach((v, i) => { if (v != null) pts.push([i, v]); });
   if (pts.length < 2) return '';
@@ -1671,14 +1698,15 @@ function anSparkRow(label, values, min, max, color, dec) {
   });
   const line = xy.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
   const dots = xy.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2" fill="${color}"><title>${p.v.toFixed(dec)}</title></circle>`).join('');
-  const last = xy[xy.length - 1];
+  const fmt = (v) => (v == null ? '—' : dec === 0 ? fmtNum(Math.round(v)) : v.toFixed(dec));
   return `<div class="spark-row">
     <span class="spark-label">${esc(label)}</span>
+    <span class="spark-first" title="Среднее за первую половину окна" style="color:${color}">${fmt(halves.first)}</span>
     <svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
       <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
       ${dots}
     </svg>
-    <span class="spark-last" style="color:${color}">${last.v.toFixed(dec)}</span>
+    <span class="spark-last" title="Среднее за вторую половину окна" style="color:${color}">${fmt(halves.second)}</span>
   </div>`;
 }
 
@@ -1777,14 +1805,14 @@ function buildAnalysis() {
   const maxSteps = Math.max(1, ...weeks.map((w) => w.steps || 0));
   const maxAbs = Math.max(1, ...weeks.map((w) => w.abst || 0));
   const sparks = [
-    anSparkRow('Продуктивность', weeks.map((w) => w.prod), 1, 12, '#b06bff', 1),
-    anSparkRow('Эмоции', weeks.map((w) => w.mood), 1, 5, '#ff4fa3', 1),
-    anSparkRow('Сон', weeks.map((w) => w.sleep), 1, 6, '#7cb8ff', 1),
-    anSparkRow('Шаги', weeks.map((w) => w.steps), 0, maxSteps, '#79e6b0', 0),
-    anSparkRow('Воздержание', weeks.map((w) => w.abst), 0, maxAbs, '#c9a7ff', 1),
+    anSparkRow('Продуктивность', weeks.map((w) => w.prod), 1, 12, '#b06bff', 1, halfAverages(recs, prodVal)),
+    anSparkRow('Эмоции', weeks.map((w) => w.mood), 1, 5, '#ff4fa3', 1, halfAverages(recs, moodVal)),
+    anSparkRow('Сон', weeks.map((w) => w.sleep), 1, 6, '#7cb8ff', 1, halfAverages(recs, sleepVal)),
+    anSparkRow('Шаги', weeks.map((w) => w.steps), 0, maxSteps, '#79e6b0', 0, halfAverages(recs, stepsVal)),
+    anSparkRow('Воздержание', weeks.map((w) => w.abst), 0, maxAbs, '#c9a7ff', 1, halfAverages(recs, absVal)),
   ].filter(Boolean).join('');
   const dynHtml = sparks
-    ? `<div class="spark-grid">${sparks}</div><p class="an-note">Точка — неделя, справа последнее значение. Шкала у каждого показателя своя.</p>`
+    ? `<div class="spark-grid">${sparks}</div><p class="an-note">Точка — неделя; слева среднее первой половины периода записей, справа — второй (то же деление, что у ▲▼ в карточках). Шкала у каждого показателя своя.</p>`
     : '<p class="an-note">Для графика нужно минимум две недели с данными.</p>';
 
   /* ----- взаимосвязи ----- */
@@ -1953,10 +1981,12 @@ function buildAnalysis() {
 
   /* ----- итоговая сборка ----- */
   const coverage = `${recs.length} из ${days} дней`;
+  const span = `${fmtDate(recs[0].date)} — ${fmtDate(recs[recs.length - 1].date)}`;
+  const winTxt = days >= 3650 ? 'всё время' : `последние ${days} дн.`;
   return [
-    anBlock('', `<p class="an-note">Окно: ${esc(fmtDate(bounds.from))} — ${esc(fmtDate(bounds.to))} · дней с записями: <b>${coverage}</b> · недель: ${weeks.length}</p>`),
+    anBlock('', `<p class="an-note">Окно: ${winTxt} · записи: ${esc(span)} · дней с записями: <b>${coverage}</b> · недель: ${weeks.length}</p>`),
     anBlock('Показатели за период', `<div class="an-cards">${cards.join('')}</div>
-      <p class="an-note">▲▼ — сравнение второй половины окна с первой. Цвет значения — та же шкала, что в дневнике.</p>`),
+      <p class="an-note">▲▼ — сравнение второй половины периода записей с первой. Цвет значения — та же шкала, что в дневнике.</p>`),
     anBlock('Что стало лучше, что хуже', trendHtml),
     anBlock('Динамика по неделям', dynHtml),
     anBlock('Взаимосвязи', corrHtml),

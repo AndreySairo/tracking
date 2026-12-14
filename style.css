@@ -380,6 +380,17 @@ textarea { width: 100%; resize: vertical; min-height: 64px; }
   white-space: nowrap;
 }
 
+/* пометка мыслей в строке дня: цвет — по преобладающему виду (И / М / К) */
+.row-thoughts {
+  color: var(--think);
+  font-size: 13px;
+  border: 1px solid var(--think-line);
+  background: var(--think-bg);
+  border-radius: 8px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
 /* ====== эмоциональная оценка ====== */
 .mood-dot {
   width: 14px;
@@ -914,7 +925,15 @@ button { font-family: inherit; }
 }
 .spark-label { flex: 0 0 118px; color: var(--muted); font-size: 12.5px; }
 .spark { flex: 1 1 auto; height: 34px; min-width: 0; }
-.spark-last { flex: 0 0 auto; font-weight: 700; font-size: 13px; min-width: 34px; text-align: right; }
+.spark-first, .spark-last {
+  flex: 0 0 52px;
+  font-weight: 700;
+  font-size: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.spark-first { opacity: .58; }
+.spark-last { text-align: right; }
 
 .an-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .an-table th {
