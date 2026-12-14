@@ -1818,15 +1818,15 @@ function buildAnalysis() {
   const suppHtml = supps.length
     ? `<div class="an-supps">${supps.map((s) => {
         const pct = Math.round((s.yes / (s.yes + s.no || 1)) * 100);
-        const rels = [
-          s.prod != null ? `<span class="an-rel ${s.prod > 0 ? 'up' : 'down'}">продукт. ${s.prod > 0 ? '+' : '−'}${Math.abs(s.prod).toFixed(1)}</span>` : '',
-          s.mood != null ? `<span class="an-rel ${s.mood > 0 ? 'up' : 'down'}">эмоции ${s.mood > 0 ? '+' : '−'}${Math.abs(s.mood).toFixed(1)}</span>` : '',
-          s.sleep != null ? `<span class="an-rel ${s.sleep > 0 ? 'up' : 'down'}">сон ${s.sleep > 0 ? '+' : '−'}${Math.abs(s.sleep).toFixed(1)}</span>` : '',
-        ].filter(Boolean).join('');
+        const rel = (v, word) => (v != null && Math.abs(v) >= 0.2
+          ? `<span class="an-rel ${v > 0 ? 'up' : 'down'}">${word} ${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}</span>`
+          : '');
+        const rels = [rel(s.prod, 'продукт.'), rel(s.mood, 'эмоции'), rel(s.sleep, 'сон')].filter(Boolean).join('');
+        const enough = s.no >= 3;
         return `<div class="an-supp">
           <span class="an-supp-name">${esc(s.name)}</span>
           <span class="an-supp-days">${s.yes} дн.${s.no ? ` · ${pct}%` : ''}</span>
-          ${rels || '<span class="an-rel weak">мало данных для сравнения</span>'}
+          ${rels || `<span class="an-rel weak">${enough ? 'разницы почти нет' : 'мало данных для сравнения'}</span>`}
         </div>`;
       }).join('')}</div>
       <p class="an-note">Сравнение дней приёма и дней без приёма. Для сравнения нужно минимум 3 дня в обеих группах.</p>`
@@ -1848,15 +1848,15 @@ function buildAnalysis() {
   if (thM) tips.push(`<b>Мысли.</b> В дни с ${esc(thM.best.label)} записанными мыслями эмоции ${thM.best.mood.toFixed(1)} против ${thM.worst.mood.toFixed(1)} в дни с ${esc(thM.worst.label)} (+${thM.delta.toFixed(1)}).`);
   const suppHits = [];
   for (const s of supps) {
-    if (s.prod != null && s.prod >= 0.5) suppHits.push({ s, field: 'продуктивность', d: s.prod });
-    if (s.mood != null && s.mood >= 0.5) suppHits.push({ s, field: 'эмоции', d: s.mood });
+    if (s.prod != null && s.prod >= 0.6) suppHits.push({ s, field: 'продуктивность', d: s.prod });
+    if (s.mood != null && s.mood >= 0.6) suppHits.push({ s, field: 'эмоции', d: s.mood });
   }
   suppHits.sort((a, b) => b.d - a.d);
   if (suppHits.length) {
     const h = suppHits[0];
     tips.push(`<b>${esc(h.s.name)}.</b> В дни приёма ${h.field} выше на +${h.d.toFixed(1)} (${h.s.yes} дн. приёма против ${h.s.no} без).`);
   }
-  const badSupp = supps.filter((s) => s.sleep != null && s.sleep <= -0.4).sort((a, b) => a.sleep - b.sleep)[0];
+  const badSupp = supps.filter((s) => s.sleep != null && s.sleep <= -0.6).sort((a, b) => a.sleep - b.sleep)[0];
   if (badSupp) {
     tips.push(`<b>${esc(badSupp.name)} и сон.</b> В дни приёма сон ниже на −${Math.abs(badSupp.sleep).toFixed(1)} — стоит проверить, не поздно ли приём.`);
   }
