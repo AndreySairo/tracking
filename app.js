@@ -1681,12 +1681,11 @@ function halfAverages(recs, get) {
   }
   return { first, second };
 }
-function countTrend(recs, fn) {
-  const [half, now] = splitHalves(recs);
-  if (half.length < 3 || now.length < 3) return null;
-  const a = half.reduce((s, r) => s + fn(r), 0) / half.length;
-  const c = now.reduce((s, r) => s + fn(r), 0) / now.length;
-  return c - a;
+/* средние счётчиков (мыслей/достижений) в день по половинам периода */
+function countHalves(recs, fn) {
+  const [a, b] = splitHalves(recs);
+  const rate = (list) => (list.length ? list.reduce((s, r) => s + fn(r), 0) / list.length : null);
+  return { first: rate(a), second: rate(b) };
 }
 
 /* добавки: сколько дней приёма и как эти дни отличаются от дней без приёма */
@@ -1874,16 +1873,17 @@ function buildAnalysis() {
   ];
   const cards = metrics.map((m) => {
     const vals = recs.map(m.get).filter((v) => v != null);
-    const avg = avgN(vals);
+    const overall = avgN(vals);
     const halves = halfAverages(recs, m.get);
+    const value = halves.second != null ? halves.second : overall;   // крупное число — 2-я половина
     const d = halves.first == null || halves.second == null ? null : halves.second - halves.first;
-    return anCardHtml(m.label, avg == null ? '—' : m.fmt(avg), {
+    return anCardHtml(m.label, value == null ? '—' : m.fmt(value), {
       key: m.key,
-      color: avg == null ? '#666' : m.color(avg),
+      color: value == null ? '#666' : m.color(value),
       delta: d,
       halves,
       deltaFmt: m.key === 'steps' ? (x) => fmtNum(Math.round(x)) : (x) => x.toFixed(1),
-      sub: `дней: ${vals.length}`,
+      sub: '2-я половина',
     });
   });
 
@@ -1894,36 +1894,44 @@ function buildAnalysis() {
   const abs = abstinenceStats(recs);
   const absHalves = halfAverages(recs, absVal);
   const absDelta = absHalves.first == null || absHalves.second == null ? null : absHalves.second - absHalves.first;
-  cards.push(anCardHtml('Воздержание', absAvg == null ? '—' : absAvg.toFixed(1), {
+  const absValue = absHalves.second != null ? absHalves.second : absAvg;
+  cards.push(anCardHtml('Воздержание', absValue == null ? '—' : absValue.toFixed(1), {
     key: 'abst',
     color: '#c9a7ff',
     delta: absDelta,
     halves: absHalves,
     deltaFmt: (x) => x.toFixed(1),
-    sub: abs ? `средний счётчик по дням · серий: ${abs.series} · максимум: ${Math.max(...absVals)} дн.` : 'нет данных',
+    sub: abs ? `2-я половина · серий: ${abs.series} · максимум: ${Math.max(...absVals)} дн.` : 'нет данных',
   }));
 
   const thTotal = recs.reduce((s, r) => s + thoughtsOf(r).length, 0);
+  const thRate = (r) => thoughtsOf(r).length;
+  const thHalves = countHalves(recs, thRate);
   const kinds = { i: 0, m: 0, k: 0 };
   for (const r of recs) for (const t of thoughtsOf(r)) { const k = THOUGHT_KINDS[t.kind] ? t.kind : 'm'; kinds[k]++; }
-  cards.push(anCardHtml('Мысли', thTotal, {
+  const thValue = thHalves.second != null ? thHalves.second : thTotal / recs.length;
+  cards.push(anCardHtml('Мысли', thValue.toFixed(1), {
     key: 'thoughts',
     color: '#e7e2f3',
-    delta: countTrend(recs, (r) => thoughtsOf(r).length),
+    delta: thHalves.first == null || thHalves.second == null ? null : thHalves.second - thHalves.first,
+    halves: thHalves,
     neutral: true,
     deltaFmt: (x) => x.toFixed(1),
-    sub: `И ${kinds.i} · М ${kinds.m} · К ${kinds.k} · ${(thTotal / recs.length).toFixed(1)} за день`,
+    sub: `2-я половина · в день · всего ${thTotal} · И ${kinds.i} · М ${kinds.m} · К ${kinds.k}`,
   }));
 
-  const achTotal = recs.reduce((s, r) => s + (Array.isArray(r.values.achievements)
-    ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0), 0);
-  cards.push(anCardHtml('Достижения', achTotal, {
+  const achFn = (r) => (Array.isArray(r.values.achievements) ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0);
+  const achTotal = recs.reduce((s, r) => s + achFn(r), 0);
+  const achHalves = countHalves(recs, achFn);
+  const achValue = achHalves.second != null ? achHalves.second : achTotal / recs.length;
+  cards.push(anCardHtml('Достижения', achValue.toFixed(1), {
     key: 'ach',
     color: '#facc15',
-    delta: countTrend(recs, (r) => (Array.isArray(r.values.achievements) ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0)),
+    delta: achHalves.first == null || achHalves.second == null ? null : achHalves.second - achHalves.first,
+    halves: achHalves,
     neutral: true,
     deltaFmt: (x) => x.toFixed(1),
-    sub: `${(achTotal / recs.length).toFixed(1)} за день`,
+    sub: `2-я половина · в день · всего ${achTotal}`,
   }));
 
   /* ----- недельные срезы и детальный график (открывается кликом по карточке) ----- */
@@ -2113,7 +2121,7 @@ function buildAnalysis() {
   return [
     anBlock('', `<p class="an-note">Окно: ${winTxt} · записи: ${esc(span)} · дней с записями: <b>${coverage}</b> · недель: ${weeks.length}</p>`),
     anBlock('Показатели за период', `<div class="an-cards">${cards.join('')}</div>
-      <p class="an-note">Число в карточке — среднее за весь период; ▲▼ — на сколько вторая половина периода отличается от первой (наведите на стрелку, чтобы увидеть обе). Нажмите на показатель, чтобы открыть график по неделям; повторный клик его скроет.</p>`),
+      <p class="an-note">Число в карточке — среднее за вторую половину периода (у мыслей и достижений — в день); ▲▼ — сравнение с первой половиной (наведите на стрелку, чтобы увидеть обе). Нажмите на показатель, чтобы открыть график по неделям; повторный клик его скроет.</p>`),
     detailHtml,
     anBlock('Взаимосвязи', corrHtml),
     anBlock('Добавки и продуктивность', suppCorrHtml),
