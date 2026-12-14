@@ -1425,18 +1425,47 @@ function analysisDays() {
   return v >= 7 && v <= 3650 ? Math.round(v) : DEFAULT_ANALYSIS_DAYS;
 }
 
+/* режим окна: 'days' — последние N дней; 'custom' — с выбранной даты по последнюю запись */
+function analysisMode() {
+  const from = String((state.config && state.config.analysisFrom) || '');
+  return state.config && state.config.analysisMode === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(from)
+    ? 'custom' : 'days';
+}
+function lastRecordISO() {
+  let max = '';
+  for (const r of state.records) if (r.date > max) max = r.date;
+  return max || todayLocal();
+}
+function firstRecordISO() {
+  let min = '';
+  for (const r of state.records) if (!min || r.date < min) min = r.date;
+  return min;
+}
+/* дата с годом, без дня недели: «17 дек 2016» */
+function fmtDateYear(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+
 function isoShift(days) {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
-/* окно: последние N дней (N настраивается в панели) */
+/* границы окна: от (дата начала) до (сегодня или последней записи) + длина в днях */
 function analysisBounds() {
-  return { from: isoShift(-(analysisDays() - 1)), to: todayLocal() };
+  if (analysisMode() === 'custom') {
+    const from = state.config.analysisFrom;
+    const to = lastRecordISO();
+    const a = Date.parse(from + 'T00:00:00'), b = Date.parse(to + 'T00:00:00');
+    const days = Math.max(1, Math.round((b - a) / 86400000) + 1);
+    return { from, to, days, custom: true };
+  }
+  return { from: isoShift(-(analysisDays() - 1)), to: todayLocal(), days: analysisDays(), custom: false };
 }
 function analysisRecords() {
-  const { from } = analysisBounds();
-  return state.records.filter((r) => r.date >= from).sort((a, b) => a.date.localeCompare(b.date));
+  const b = analysisBounds();
+  return state.records.filter((r) => r.date >= b.from && r.date <= b.to).sort((a, b2) => a.date.localeCompare(b2.date));
 }
 
 /* --- значения дня в едином виде (S = 12 у продуктивности, 6 у сна) --- */
@@ -1728,9 +1757,14 @@ function anWeekBars(weeks) {
 function buildAnalysis() {
   const recs = analysisRecords();
   const bounds = analysisBounds();
-  const days = analysisDays();
+  const days = bounds.days;
   if (!recs.length) {
-    return anBlock('', `<p class="an-note">За последние ${days} дней нет сохранённых дней (с ${esc(fmtDate(bounds.from))}). Как только наберётся 2–3 недели записей, отчёт станет осмысленным.</p>`);
+    const msg = bounds.custom
+      ? (bounds.from > bounds.to
+        ? `Дата начала (${esc(fmtDateYear(bounds.from))}) позже последней записи (${esc(fmtDateYear(bounds.to))}). Выберите дату не позже неё.`
+        : `В выбранном интервале (${esc(fmtDateYear(bounds.from))} — ${esc(fmtDateYear(bounds.to))}) нет записей. Поменяйте дату начала или выберите готовое окно.`)
+      : `За последние ${days} дней нет сохранённых дней (с ${esc(fmtDate(bounds.from))}). Как только наберётся 2–3 недели записей, отчёт станет осмысленным.`;
+    return anBlock('', `<p class="an-note">${msg}</p>`);
   }
 
   /* ----- карточки показателей ----- */
@@ -1994,7 +2028,9 @@ function buildAnalysis() {
   /* ----- итоговая сборка ----- */
   const coverage = `${recs.length} из ${days} дней`;
   const span = `${fmtDate(recs[0].date)} — ${fmtDate(recs[recs.length - 1].date)}`;
-  const winTxt = days >= 3650 ? 'всё время' : `последние ${days} дн.`;
+  const winTxt = bounds.custom
+    ? `с ${fmtDateYear(bounds.from)} по ${fmtDateYear(bounds.to)}`
+    : days >= 3650 ? 'всё время' : `последние ${days} дн.`;
   return [
     anBlock('', `<p class="an-note">Окно: ${winTxt} · записи: ${esc(span)} · дней с записями: <b>${coverage}</b> · недель: ${weeks.length}</p>`),
     anBlock('Показатели за период', `<div class="an-cards">${cards.join('')}</div>
@@ -2013,14 +2049,25 @@ function buildAnalysis() {
 function renderAnalysis() { $('#analysisBody').innerHTML = buildAnalysis(); }
 function closeAnalysis() { $('#analysisOverlay').classList.add('hidden'); }
 
-/* активная кнопка окна анализа */
+/* активная кнопка окна анализа + блок «своё» */
 function paintWindowSwitch() {
   const wrap = $('#windowSwitch');
   if (!wrap) return;
+  const custom = analysisMode() === 'custom';
   const days = analysisDays();
   wrap.querySelectorAll('button[data-days]').forEach((b) => {
-    b.classList.toggle('active', Number(b.dataset.days) === days);
+    const key = b.dataset.days;
+    b.classList.toggle('active', custom ? key === 'custom' : Number(key) === days);
   });
+  const box = $('#windowCustom');
+  if (!box) return;
+  box.classList.toggle('hidden', !custom);
+  if (custom) {
+    const inp = $('#analysisFrom');
+    if (inp.value !== state.config.analysisFrom) inp.value = state.config.analysisFrom;
+    inp.max = lastRecordISO();
+    $('#analysisToHint').textContent = `по ${fmtDateYear(lastRecordISO())} — последняя запись`;
+  }
 }
 
 function setupAnalysis() {
@@ -2032,7 +2079,26 @@ function setupAnalysis() {
   $('#windowSwitch').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-days]');
     if (!btn) return;
-    state.config.analysisDays = Number(btn.dataset.days);
+    if (btn.dataset.days === 'custom') {
+      state.config.analysisMode = 'custom';
+      const saved = String(state.config.analysisFrom || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(saved) || saved > lastRecordISO()) {
+        /* старт по умолчанию — первая запись, иначе начало текущего окна */
+        state.config.analysisFrom = firstRecordISO() || isoShift(-(analysisDays() - 1));
+      }
+    } else {
+      state.config.analysisMode = 'days';
+      state.config.analysisDays = Number(btn.dataset.days);
+    }
+    paintWindowSwitch();
+    renderAnalysis();
+    await saveConfig();
+  });
+  $('#analysisFrom').addEventListener('change', async (e) => {
+    const v = e.target.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    state.config.analysisMode = 'custom';
+    state.config.analysisFrom = v;
     paintWindowSwitch();
     renderAnalysis();
     await saveConfig();

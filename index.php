@@ -91,7 +91,13 @@
           <button data-days="180" type="button">180 дн</button>
           <button data-days="365" type="button">год</button>
           <button data-days="3650" type="button">всё</button>
+          <button data-days="custom" type="button">своё</button>
         </div>
+      </div>
+      <div class="window-custom hidden" id="windowCustom">
+        <label for="analysisFrom">с</label>
+        <input type="date" id="analysisFrom">
+        <span class="window-hint" id="analysisToHint"></span>
       </div>
       <div class="drawer-body" id="analysisBody"></div>
     </aside>

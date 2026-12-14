@@ -871,6 +871,19 @@ button { font-family: inherit; }
   box-shadow: 0 0 12px var(--glow);
 }
 
+/* своё окно: дата начала + подсказка про конец (последняя запись) */
+.window-custom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: -10px 0 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.window-custom input[type="date"] { padding: 6px 10px; border-radius: 9px; font-size: 13px; }
+.window-custom .window-hint { font-size: 12px; }
+
 .an-block { margin-bottom: 26px; }
 .an-h {
   margin: 0 0 12px;
