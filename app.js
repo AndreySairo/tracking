@@ -15,12 +15,13 @@ const BUILTIN = {
   abstinence:   { id: 'abstinence',   name: 'День воздержания',        type: 'int',  min: 0, max: 100000 },
   productivity: { id: 'productivity', name: 'Продуктивность',          type: 'int',  min: 1, max: 10, required: true, colored: true },
   mood:         { id: 'mood',         name: 'Эмоциональная оценка',    type: 'int',  min: 1, max: 5, colored: true, palette: 'mood' },
+  sugar:        { id: 'sugar',        name: 'Ограничение сладкого',     type: 'int',  min: 1, max: 5, colored: true, palette: 'sugar' },
   comment:      { id: 'comment',      name: 'Комментарий',             type: 'text' },
   thoughts:     { id: 'thoughts',     name: 'Мысли за день',            type: 'thoughts' },
   steps:        { id: 'steps',        name: 'Шаги',                    type: 'int',  min: 0, max: 1000000, optionalStats: true },
   achievements: { id: 'achievements', name: 'Достижения',              type: 'list' },
 };
-const DEFAULT_ORDER = ['sleep', 'supplements', 'abstinence', 'productivity', 'mood', 'comment', 'thoughts', 'steps', 'achievements'];
+const DEFAULT_ORDER = ['sleep', 'supplements', 'abstinence', 'productivity', 'mood', 'sugar', 'comment', 'thoughts', 'steps', 'achievements'];
 
 /* подсказки при наведении на баллы сна (1..5 и S) */
 const SLEEP_HINTS = {
@@ -34,6 +35,15 @@ const SLEEP_HINTS = {
 
 /* подсказки при наведении на баллы эмоциональной оценки (1..5) */
 const MOOD_HINTS = { 1: 'красный', 2: 'оранжевый', 3: 'жёлтый', 4: 'зелёный', 5: 'розовый' };
+
+/* подсказки к «Ограничению сладкого» (1..5; больше балл — меньше сладкого) */
+const SUGAR_HINTS = {
+  1: 'бесконтрольное потребление сладкого',
+  2: 'много сладкого, но не критично',
+  3: 'одна порция (например, чай с печеньем)',
+  4: 'идеально — сладкого не было',
+  5: 'без сладкого и без тяги',
+};
 
 const MONTHS = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const MONTHS_FULL = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
@@ -161,7 +171,18 @@ function moodColorAvg(v) {
   return `rgb(${mix[0]},${mix[1]},${mix[2]})`;
 }
 /* палитра пункта: у продуктивности своя, у эмоциональной оценки — своя */
-function fieldColor(f, v) { return f.palette === 'mood' ? moodColor(v) : prodColor(v); }
+function fieldColor(f, v) {
+  if (f.palette === 'mood') return moodColor(v);
+  if (f.palette === 'sugar') return sugarColor(v);
+  return prodColor(v);
+}
+
+/* ограничение сладкого: 1 — без контроля (красный) ... 5 — без сладкого (зелёный) */
+const SUGAR_COLORS = { 1: [239, 68, 68], 2: [249, 115, 22], 3: [250, 204, 21], 4: [52, 211, 153], 5: [19, 236, 19] };
+function sugarColor(v) {
+  const c = SUGAR_COLORS[v];
+  return c ? `rgb(${c[0]},${c[1]},${c[2]})` : '#555';
+}
 
 /* ---------- загрузка / API ----------
  * Два режима автоматически:
@@ -182,6 +203,12 @@ function ensureBuiltinOrder() {
     changed = true;
   }
   if (!ord.includes('achievements')) { ord.push('achievements'); changed = true; }
+  // ограничение сладкого — рядом с эмоциональной оценкой
+  if (!ord.includes('sugar')) {
+    const i = ord.indexOf('mood');
+    if (i >= 0) ord.splice(i + 1, 0, 'sugar'); else ord.push('sugar');
+    changed = true;
+  }
   // мысли за день — сразу под комментарием
   if (!ord.includes('thoughts')) {
     const i = ord.indexOf('comment');
@@ -327,13 +354,14 @@ function buildInt(ctrl, f) {
       b.textContent = v;
       if (f.id === 'sleep' && SLEEP_HINTS[v]) b.title = SLEEP_HINTS[v];
       if (f.id === 'mood' && MOOD_HINTS[v]) b.title = MOOD_HINTS[v];
+      if (f.id === 'sugar' && SUGAR_HINTS[v]) b.title = SUGAR_HINTS[v];
       const paint = () => {
         const on = current[f.id] === v;
         b.classList.toggle('active', on);
         if (f.colored) {
           const c = fieldColor(f, v);
-          // у эмоциональной оценки цвет виден и на невыбранных кнопках — это сама шкала
-          const tint = f.palette === 'mood';
+          // у эмоциональной оценки и сладкого цвет виден и на невыбранных кнопках — это сама шкала
+          const tint = f.palette === 'mood' || f.palette === 'sugar';
           b.style.background = on ? c : '';
           b.style.borderColor = (on || tint) ? c : '';
           b.style.color = on ? '#0b0b12' : (tint ? c : '');
@@ -1455,6 +1483,17 @@ function corrP(r, n) {
   return Math.max(0, Math.min(1, 2 * (1 - cdf)));
 }
 
+/* словесная трактовка корреляции — общая для всех таблиц */
+function corrVerdict(r, n, p) {
+  if (r == null || n < 6) return { text: 'мало данных', cls: 'weak' };
+  const a = Math.abs(r);
+  if (a < 0.15) return { text: 'связи не видно', cls: 'weak' };
+  const strength = a >= 0.5 ? 'сильная' : a >= 0.3 ? 'заметная' : 'слабая';
+  return { text: `${strength} ${r > 0 ? 'положительная' : 'обратная'}`, cls: a >= 0.3 && p != null && p < 0.15 ? 'strong' : 'mid' };
+}
+function fmtR(r) { return r == null ? '—' : (r > 0 ? '+' : '−') + Math.abs(r).toFixed(2); }
+function fmtP(p) { return p == null ? '—' : p < 0.001 ? '<0.001' : p.toFixed(3); }
+
 /* разбивка по условиям: сколько дней, средняя продуктивность и эмоции */
 function condRows(recs, keyFn, order) {
   const map = new Map();
@@ -1492,16 +1531,34 @@ function sleepBucket(r) {
   if (v < 5) return '4';
   return '5+';
 }
+function sugarVal(r) { const v = r.values.sugar; return typeof v === 'number' ? v : null; }
 function thoughtBucket(r) {
   const n = thoughtsOf(r).length;
   if (n === 0) return '0';
   if (n <= 2) return '1–2';
   return '3+';
 }
-function terciles(vals) {
-  const s = vals.slice().sort((a, b) => a - b);
-  if (s.length < 6) return null;
-  return [s[Math.floor(s.length / 3)], s[Math.floor((2 * s.length) / 3)]];
+function sugarBucket(r) {
+  const v = sugarVal(r);
+  if (v == null) return null;
+  if (v <= 2) return '1–2';
+  if (v < 4) return '3';
+  return '4–5';
+}
+
+/* шаги: три группы, равные по числу дней (а не по «красивым» порогам),
+ * границы берутся из фактических значений на стыках */
+function stepsBuckets(recs) {
+  const rows = recs.map((r) => ({ r, v: stepsVal(r) })).filter((x) => x.v != null);
+  if (rows.length < 9) return null;
+  rows.sort((a, b) => a.v - b.v);
+  const n = rows.length;
+  const i1 = Math.round(n / 3), i2 = Math.round((2 * n) / 3);
+  const loMax = rows[i1 - 1].v, midMax = rows[i2 - 1].v;
+  const order = [`≤ ${fmtNum(loMax)}`, `${fmtNum(loMax)}–${fmtNum(midMax)}`, `≥ ${fmtNum(midMax)}`];
+  const byRec = new Map();
+  rows.forEach((x, i) => byRec.set(x.r, i < i1 ? order[0] : i < i2 ? order[1] : order[2]));
+  return { order, label: (r) => byRec.get(r) || null };
 }
 
 /* недельные срезы для графиков и воздержания */
@@ -1633,7 +1690,8 @@ function anWeekBars(weeks) {
       <span class="an-week-label">${esc(w.range)}</span>
       <span class="an-bar"><span class="an-bar-fill" style="width:${Math.max(2, Math.round((w.abst / max) * 100))}%"></span></span>
       <span class="an-week-val">${w.abst.toFixed(1)}${w.absMax != null && w.absMax !== w.abst ? ` <span class="an-week-max">макс ${w.absMax}</span>` : ''}</span>
-    </div>`).join('')}</div><p class="an-note">Средний счётчик воздержания за неделю; «макс» — наибольшее значение в неделе (серия сбрасывается, когда счётчик падает).</p>`;
+      <span class="an-week-prod" title="Средняя продуктивность за эту неделю" style="color:${w.prod == null ? 'var(--muted)' : prodColorAvg(w.prod)}">${w.prod == null ? '—' : w.prod.toFixed(1)}</span>
+    </div>`).join('')}</div><p class="an-note">Средний счётчик воздержания за неделю, «макс» — наибольшее значение в неделе (серия сбрасывается, когда счётчик падает). Справа — средняя продуктивность той же недели.</p>`;
 }
 
 /* ---------- сборка отчёта ---------- */
@@ -1736,6 +1794,8 @@ function buildAnalysis() {
     { a: 'Шаги', b: 'Продуктивность', x: stepsVal, y: prodVal },
     { a: 'Шаги', b: 'Эмоции', x: stepsVal, y: moodVal },
     { a: 'Воздержание', b: 'Продуктивность', x: absVal, y: prodVal },
+    { a: 'Ограничение сладкого', b: 'Продуктивность', x: sugarVal, y: prodVal },
+    { a: 'Ограничение сладкого', b: 'Эмоции', x: sugarVal, y: moodVal },
     { a: 'Мысли за день', b: 'Эмоции', x: (r) => thoughtsOf(r).length, y: moodVal },
     { a: 'Мысли за день', b: 'Продуктивность', x: (r) => thoughtsOf(r).length, y: prodVal },
     { a: 'Число добавок', b: 'Сон', x: suppCount, y: sleepVal },
@@ -1748,51 +1808,62 @@ function buildAnalysis() {
     }
     const { r, n } = pearson(xs, ys);
     const p = corrP(r, n);
-    let verdict, cls;
-    if (r == null || n < 6) { verdict = 'мало данных'; cls = 'weak'; }
-    else {
-      const a = Math.abs(r);
-      if (a < 0.15) { verdict = 'связи не видно'; cls = 'weak'; }
-      else {
-        const strength = a >= 0.5 ? 'сильная' : a >= 0.3 ? 'заметная' : 'слабая';
-        verdict = `${strength} ${r > 0 ? 'положительная' : 'обратная'}`;
-        cls = a >= 0.3 && p != null && p < 0.15 ? 'strong' : 'mid';
-      }
-    }
-    const rTxt = r == null ? '—' : (r > 0 ? '+' : '−') + Math.abs(r).toFixed(2);
-    const pTxt = p == null ? '—' : p < 0.001 ? '<0.001' : p.toFixed(3);
+    const v = corrVerdict(r, n, p);
     return `<tr>
       <td>${esc(d.a)} → ${esc(d.b)}</td>
-      <td class="an-num">${rTxt}</td>
+      <td class="an-num">${fmtR(r)}</td>
       <td class="an-num">${n}</td>
-      <td class="an-num">${pTxt}</td>
-      <td class="an-verdict ${cls}">${verdict}</td>
+      <td class="an-num">${fmtP(p)}</td>
+      <td class="an-verdict ${v.cls}">${v.text}</td>
     </tr>`;
   }).join('');
   const corrHtml = `<div class="an-scroll"><table class="an-table">
       <thead><tr><th>Связь</th><th>r</th><th>дней</th><th>p</th><th>что видно</th></tr></thead>
       <tbody>${corrRows}</tbody>
     </table></div>
-    <p class="an-note">r — сила и направление связи (−1…+1). p — шанс увидеть такую связь случайно: меньше 0.05 — обычно считают надёжной, 0.05–0.15 — намёк. На десятках дней даже заметная связь может быть совпадением.</p>`;
+    <p class="an-note">r — сила и направление связи (−1…+1). p — шанс увидеть такую связь случайно: меньше 0.05 — обычно считают надёжной, 0.05–0.15 — намёк. На десятках дней даже заметная связь может быть совпадением. У «Ограничения сладкого» больше балл = меньше сладкого (1 — бесконтрольно … 5 — без сладкого).</p>`;
+
+  /* ----- добавки → продуктивность: по каждой отдельно, по силе связи ----- */
+  const suppCorr = [];
+  for (const it of allFields().supplements.items) {
+    const xs = [], ys = [];
+    for (const r of recs) {
+      const v = r.values.supplements && r.values.supplements[it.id];
+      if (v !== true && v !== false) continue;
+      const y = prodVal(r);
+      if (y == null) continue;
+      xs.push(v ? 1 : 0);
+      ys.push(y);
+    }
+    if (!xs.length) continue;
+    const { r: rr, n } = pearson(xs, ys);
+    suppCorr.push({ name: it.name, r: rr, n, p: corrP(rr, n), yes: xs.filter((x) => x === 1).length });
+  }
+  suppCorr.sort((a, b) => Math.abs(b.r || 0) - Math.abs(a.r || 0));
+  const suppCorrHtml = suppCorr.length
+    ? `<div class="an-scroll"><table class="an-table">
+        <thead><tr><th>Добавка</th><th>дней приёма</th><th>r</th><th>p</th><th>что видно</th></tr></thead>
+        <tbody>${suppCorr.map((s) => {
+          const v = corrVerdict(s.r, s.n, s.p);
+          return `<tr>
+            <td>${esc(s.name)}</td>
+            <td class="an-num">${s.yes}/${s.n}</td>
+            <td class="an-num">${fmtR(s.r)}</td>
+            <td class="an-num">${fmtP(s.p)}</td>
+            <td class="an-verdict ${v.cls}">${v.text}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>
+      <p class="an-note">Показано, как отметка «принимал / не принимал» совпадает с продуктивностью того же дня; строки отсортированы по силе связи. «дней приёма» — сколько из отмеченных дней были днями приёма.</p>`
+    : '<p class="an-note">За период нет добавок с отметками «принимал / не принимал».</p>';
 
   /* ----- условия: где продуктивность и эмоции выше/ниже ----- */
   const sleepRows = condRows(recs, sleepBucket, ['1–2', '3', '4', '5+']);
   const thRows = condRows(recs, thoughtBucket, ['0', '1–2', '3+']);
+  const sugarRows = condRows(recs, sugarBucket, ['1–2', '3', '4–5']);
 
-  const stVals = recs.map(stepsVal).filter((v) => v != null);
-  const terc = terciles(stVals);
-  let stepsRows = null, stepsOrder = null;
-  if (terc) {
-    const [t1, t2] = terc;
-    stepsOrder = [`≤ ${fmtNum(Math.round(t1))}`, `${fmtNum(Math.round(t1))}–${fmtNum(Math.round(t2))}`, `≥ ${fmtNum(Math.round(t2))}`];
-    stepsRows = condRows(recs, (r) => {
-      const v = stepsVal(r);
-      if (v == null) return null;
-      if (v < t1) return stepsOrder[0];
-      if (v < t2) return stepsOrder[1];
-      return stepsOrder[2];
-    }, stepsOrder);
-  }
+  const stParts = stepsBuckets(recs);
+  const stepsRows = stParts ? condRows(recs, stParts.label, stParts.order) : null;
 
   const condTable = (title, rows) => {
     if (!rows || !rows.length) return '';
@@ -1810,7 +1881,7 @@ function buildAnalysis() {
       </table>
     </div>`;
   };
-  const condHtml = [condTable('Сон', sleepRows), condTable('Шаги', stepsRows), condTable('Мысли за день', thRows)].filter(Boolean).join('')
+  const condHtml = [condTable('Сон', sleepRows), condTable('Шаги', stepsRows), condTable('Ограничение сладкого', sugarRows), condTable('Мысли за день', thRows)].filter(Boolean).join('')
     || '<p class="an-note">Пока мало дней с заполненными показателями.</p>';
 
   /* ----- добавки ----- */
@@ -1844,6 +1915,15 @@ function buildAnalysis() {
     const stM = contrast(stepsRows, 'mood');
     if (stM) tips.push(`<b>Шаги и эмоции.</b> В дни «${esc(stM.best.label)}» эмоции выше на ${stM.delta.toFixed(1)} (${stM.best.mood.toFixed(1)} против ${stM.worst.mood.toFixed(1)}).`);
   }
+  const suP = contrast(sugarRows, 'prod');
+  if (suP) {
+    const tail = suP.best.label === '4–5'
+      ? ' То есть чем меньше сладкого, тем выше продуктивность.'
+      : '';
+    tips.push(`<b>Сладкое и продуктивность.</b> При оценке «${esc(suP.best.label)}» продуктивность ${suP.best.prod.toFixed(1)} против ${suP.worst.prod.toFixed(1)} при «${esc(suP.worst.label)}» (+${suP.delta.toFixed(1)}).${tail}`);
+  }
+  const suM = contrast(sugarRows, 'mood');
+  if (suM) tips.push(`<b>Сладкое и эмоции.</b> При «${esc(suM.best.label)}» эмоции ${suM.best.mood.toFixed(1)} против ${suM.worst.mood.toFixed(1)} при «${esc(suM.worst.label)}» (+${suM.delta.toFixed(1)}).`);
   const thM = contrast(thRows, 'mood');
   if (thM) tips.push(`<b>Мысли.</b> В дни с ${esc(thM.best.label)} записанными мыслями эмоции ${thM.best.mood.toFixed(1)} против ${thM.worst.mood.toFixed(1)} в дни с ${esc(thM.worst.label)} (+${thM.delta.toFixed(1)}).`);
   const suppHits = [];
@@ -1868,7 +1948,7 @@ function buildAnalysis() {
     tips.push(`<b>Мало данных.</b> За окно ${recs.length} дн. — выводы ориентировочные: для устойчивых связей нужно 4–6 недель подряд и лучше 20+ дней в каждой сравниваемой группе.`);
   }
   const tipsHtml = tips.length
-    ? `<ul class="an-tips">${tips.slice(0, 6).map((t) => `<li>${t}</li>`).join('')}</ul>`
+    ? `<ul class="an-tips">${tips.slice(0, 7).map((t) => `<li>${t}</li>`).join('')}</ul>`
     : '<p class="an-note">Пока нет условий, которые заметно сдвигают продуктивность или эмоции. Нужно больше дней с разными значениями сна, шагов и добавок.</p>';
 
   /* ----- итоговая сборка ----- */
@@ -1880,6 +1960,7 @@ function buildAnalysis() {
     anBlock('Что стало лучше, что хуже', trendHtml),
     anBlock('Динамика по неделям', dynHtml),
     anBlock('Взаимосвязи', corrHtml),
+    anBlock('Добавки и продуктивность', suppCorrHtml),
     anBlock('Где продуктивность и эмоции выше', condHtml),
     anBlock('Добавки за период', suppHtml),
     anBlock('Воздержание по неделям', anWeekBars(weeks)),

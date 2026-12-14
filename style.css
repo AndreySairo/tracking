@@ -963,6 +963,7 @@ button { font-family: inherit; }
 .an-bar { flex: 1 1 auto; height: 10px; border-radius: 6px; background: rgba(139,92,246,.12); overflow: hidden; }
 .an-bar-fill { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, #7a52d8, #c9a7ff); }
 .an-week-val { flex: 0 0 auto; min-width: 74px; text-align: right; font-variant-numeric: tabular-nums; }
+.an-week-prod { flex: 0 0 46px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .an-week-max { color: var(--muted); font-size: 11px; }
 
 .an-tips { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 9px; font-size: 14px; line-height: 1.5; }
