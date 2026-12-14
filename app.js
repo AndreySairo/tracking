@@ -190,6 +190,16 @@ function sugarColor(v) {
   const c = SUGAR_COLORS[v];
   return c ? `rgb(${c[0]},${c[1]},${c[2]})` : '#555';
 }
+/* непрерывная версия для средних (дробных) баллов сладкого */
+function sugarColorAvg(v) {
+  if (v == null) return '#555';
+  const lo = Math.max(1, Math.min(5, Math.floor(v)));
+  const hi = Math.min(5, lo + 1);
+  const t = Math.max(0, Math.min(1, v - lo));
+  const a = SUGAR_COLORS[lo], b = SUGAR_COLORS[hi];
+  const mix = a.map((x, i) => Math.round(x + (b[i] - x) * t));
+  return `rgb(${mix[0]},${mix[1]},${mix[2]})`;
+}
 
 /* ---------- загрузка / API ----------
  * Два режима автоматически:
@@ -1435,6 +1445,9 @@ function setupModal() {
 
 const DEFAULT_ANALYSIS_DAYS = 90;
 
+/* какой показатель раскрыт в детальном графике (null — график скрыт) */
+let analysisDetailKey = null;
+
 /* окно анализа настраивается в панели и хранится в config.analysisDays */
 function analysisDays() {
   const v = Number(state.config && state.config.analysisDays);
@@ -1493,16 +1506,6 @@ function absVal(r) { const v = r.values.abstinence; return typeof v === 'number'
 function thoughtsOf(r) {
   const list = r.values.thoughts;
   return Array.isArray(list) ? list.filter((t) => t && String(t.text).trim() !== '') : [];
-}
-function suppCount(r) {
-  const s = r.values.supplements;
-  if (!s || typeof s !== 'object') return null;
-  let yes = 0, touched = false;
-  for (const id in s) {
-    if (s[id] !== null && s[id] !== undefined) touched = true;
-    if (s[id] === true) yes++;
-  }
-  return touched ? yes : null;
 }
 
 function avgN(list) {
@@ -1632,16 +1635,22 @@ function weekSeries(recs) {
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([key, list]) => {
       const absList = list.map(absVal).filter((v) => v != null);
+      const achCount = (r) => (Array.isArray(r.values.achievements)
+        ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0);
       return {
         key,
+        start: list[0].date,
         range: weekRange(list[0].date),
         n: list.length,
         prod: avgN(list.map(prodVal)),
         mood: avgN(list.map(moodVal)),
+        sugar: avgN(list.map(sugarVal)),
         sleep: avgN(list.map(sleepVal)),
         steps: avgN(list.map(stepsVal)),
         abst: avgN(absList),
         absMax: absList.length ? Math.max(...absList) : null,
+        thoughts: list.reduce((s, r) => s + thoughtsOf(r).length, 0),
+        ach: list.reduce((s, r) => s + achCount(r), 0),
       };
     });
 }
@@ -1719,7 +1728,9 @@ function anCardHtml(label, value, opts) {
   if (o.delta != null && Math.abs(o.delta) >= 0.05 && txt !== '0' && txt !== '0.0') {
     delta = `<span class="an-delta${o.neutral ? ' neutral' : up ? ' up' : ' down'}">${up ? '▲' : '▼'} ${txt}</span>`;
   }
-  return `<div class="an-card">
+  const clickable = Boolean(o.key);
+  const active = clickable && analysisDetailKey === o.key;
+  return `<div class="an-card${clickable ? ' clickable' : ''}${active ? ' active' : ''}"${clickable ? ` data-metric="${o.key}" title="Нажмите, чтобы открыть график"` : ''}>
     <span class="an-k">${esc(label)}</span>
     <span class="an-line">
       <span class="an-v" style="color:${o.color || 'var(--text)'}">${esc(String(value))}</span>
@@ -1729,32 +1740,97 @@ function anCardHtml(label, value, opts) {
   </div>`;
 }
 
-/* мини-график по неделям: своя шкала у каждого показателя;
- * слева — среднее первой половины окна, справа — второй */
-function anSparkRow(label, values, min, max, color, dec, halves) {
-  const pts = [];
-  values.forEach((v, i) => { if (v != null) pts.push([i, v]); });
-  if (pts.length < 2) return '';
-  const W = 220, H = 34, pad = 4;
-  const denom = Math.max(1, values.length - 1);
-  const xy = pts.map(([i, v]) => {
-    const x = pad + (i / denom) * (W - pad * 2);
-    const t = Math.max(0, Math.min(1, (v - min) / ((max - min) || 1)));
-    const y = H - pad - t * (H - pad * 2);
-    return { x, y, v };
-  });
-  const line = xy.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  const dots = xy.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2" fill="${color}"><title>${p.v.toFixed(dec)}</title></circle>`).join('');
-  const fmt = (v) => (v == null ? '—' : dec === 0 ? fmtNum(Math.round(v)) : v.toFixed(dec));
-  return `<div class="spark-row">
-    <span class="spark-label">${esc(label)}</span>
-    <span class="spark-first" title="Среднее за первую половину окна" style="color:${color}">${fmt(halves.first)}</span>
-    <svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-      ${dots}
-    </svg>
-    <span class="spark-last" title="Среднее за вторую половину окна" style="color:${color}">${fmt(halves.second)}</span>
-  </div>`;
+/* --- детальный график показателя по неделям (открывается кликом по карточке) --- */
+const DETAIL_METRICS = {
+  prod:     { label: 'Продуктивность',       series: (w) => w.prod,     type: 'line', min: 1, max: 12, color: '#b06bff', dec: 1 },
+  mood:     { label: 'Эмоции',               series: (w) => w.mood,     type: 'line', min: 1, max: 5,  color: '#ff4fa3', dec: 1 },
+  sugar:    { label: 'Ограничение сладкого', series: (w) => w.sugar,    type: 'line', min: 1, max: 5,  color: '#5ab8ff', dec: 1 },
+  sleep:    { label: 'Сон',                  series: (w) => w.sleep,    type: 'line', min: 1, max: 6,  color: '#7cb8ff', dec: 1 },
+  steps:    { label: 'Шаги',                 series: (w) => w.steps,    type: 'line', min: 0, max: 0,  color: '#79e6b0', dec: 0 },
+  abst:     { label: 'Воздержание',          series: (w) => w.abst,     type: 'line', min: 0, max: 0,  color: '#c9a7ff', dec: 1 },
+  thoughts: { label: 'Мысли',                series: (w) => w.thoughts, type: 'bar',  min: 0, max: 0,  color: '#a98bff', dec: 0 },
+  ach:      { label: 'Достижения',           series: (w) => w.ach,      type: 'bar',  min: 0, max: 0,  color: '#facc15', dec: 0 },
+};
+
+/* большой график: сетка, подписи осей, заливка/столбики, подсказки на точках */
+function anDetailChart(weeks, m) {
+  const vals = weeks.map(m.series);
+  const present = vals.filter((v) => v != null);
+  if (present.length < 2) return '<p class="an-note">Для графика нужно минимум две недели с данными.</p>';
+
+  const W = 560, H = 250;
+  const pad = { l: 44, r: 14, t: 14, b: 30 };
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const n = weeks.length;
+
+  const lo = m.min;
+  const hi = m.max > 0 ? Math.max(m.max, ...present) : Math.ceil(Math.max(...present) * 1.08) || 1;
+  const y = (v) => pad.t + ih - ((v - lo) / ((hi - lo) || 1)) * ih;
+  const fmtV = (v) => (m.dec === 0 ? fmtNum(Math.round(v)) : v.toFixed(m.dec));
+  const base = y(lo);
+
+  let svg = '';
+  const ticks = 4;
+  for (let i = 0; i <= ticks; i++) {
+    const v = lo + ((hi - lo) * i) / ticks;
+    const yy = y(v);
+    svg += `<line x1="${pad.l}" y1="${yy.toFixed(1)}" x2="${W - pad.r}" y2="${yy.toFixed(1)}" stroke="rgba(139,92,246,.16)"/>`;
+    svg += `<text class="an-chart-tick" x="${pad.l - 8}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end">${esc(fmtV(v))}</text>`;
+  }
+  const stepX = Math.max(1, Math.ceil(n / 6));
+  for (let i = 0; i < n; i += stepX) {
+    const x = m.type === 'bar'
+      ? pad.l + (iw / n) * (i + 0.5)
+      : pad.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+    const anchor = x > W - 40 ? 'end' : 'middle';   // чтобы крайняя подпись не обрезалась
+    svg += `<text class="an-chart-tick" x="${x.toFixed(1)}" y="${H - 9}" text-anchor="${anchor}">${esc(fmtShortDate(weeks[i].start))}</text>`;
+  }
+
+  if (m.type === 'bar') {
+    const bw = Math.max(3, (iw / n) * 0.6);
+    vals.forEach((v, i) => {
+      if (v == null) return;
+      const cx = pad.l + (iw / n) * (i + 0.5);
+      const top = y(v);
+      const h = Math.max(1, base - top);
+      svg += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${m.color}" opacity=".82"><title>${esc(weeks[i].range)}: ${esc(fmtV(v))}</title></rect>`;
+    });
+  } else {
+    const xOf = (i) => pad.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+    let seg = [];
+    const flush = () => {
+      if (!seg.length) return;
+      if (seg.length > 1) {
+        const pts = seg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+        const area = `M${seg[0].x.toFixed(1)},${base.toFixed(1)} L${seg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' L')} L${seg[seg.length - 1].x.toFixed(1)},${base.toFixed(1)} Z`;
+        svg += `<path d="${area}" fill="${m.color}" opacity=".1"/>`;
+        svg += `<polyline points="${pts}" fill="none" stroke="${m.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+      }
+      seg.forEach((p) => {
+        svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3" fill="${m.color}"><title>${esc(p.title)}: ${esc(p.txt)}</title></circle>`;
+      });
+      seg = [];
+    };
+    vals.forEach((v, i) => {
+      if (v == null) { flush(); return; }
+      seg.push({ x: xOf(i), y: y(v), title: weeks[i].range, txt: fmtV(v) });
+    });
+    flush();
+  }
+
+  const avg = avgN(vals);
+  const maxV = Math.max(...present), minV = Math.min(...present);
+  const maxWeek = weeks[vals.indexOf(maxV)], minWeek = weeks[vals.indexOf(minV)];
+  const statLine = m.type === 'bar'
+    ? `Всего за период: <b>${fmtNum(present.reduce((a, b) => a + b, 0))}</b> · в среднем за неделю: <b>${avg.toFixed(1)}</b> · пик: <b>${fmtV(maxV)}</b> (${esc(maxWeek.range)})`
+    : `Среднее по неделям: <b>${fmtV(avg)}</b> · максимум: <b>${fmtV(maxV)}</b> (${esc(maxWeek.range)}) · минимум: <b>${fmtV(minV)}</b> (${esc(minWeek.range)})`;
+
+  return `<div class="an-chart-wrap">
+      <svg class="an-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="График: ${esc(m.label)} по неделям">
+        ${svg}
+      </svg>
+    </div>
+    <p class="an-note">${statLine}. Точка — неделя; наведите, чтобы увидеть значение.</p>`;
 }
 
 function anWeekBars(weeks) {
@@ -1787,6 +1863,7 @@ function buildAnalysis() {
   const metrics = [
     { key: 'prod',  label: 'Продуктивность', get: prodVal,  fmt: (v) => v.toFixed(1), color: (v) => prodColorAvg(v) },
     { key: 'mood',  label: 'Эмоции',         get: moodVal,  fmt: (v) => v.toFixed(1), color: (v) => moodColorAvg(v) },
+    { key: 'sugar', label: 'Ограничение сладкого', get: sugarVal, fmt: (v) => v.toFixed(1), color: (v) => sugarColorAvg(v) },
     { key: 'sleep', label: 'Сон',            get: sleepVal, fmt: (v) => v.toFixed(1), color: () => '#7cb8ff' },
     { key: 'steps', label: 'Шаги',           get: stepsVal, fmt: (v) => fmtNum(Math.round(v)), color: () => '#79e6b0' },
   ];
@@ -1795,6 +1872,7 @@ function buildAnalysis() {
     const avg = avgN(vals);
     const d = trendDelta(recs, m.get);
     return anCardHtml(m.label, avg == null ? '—' : m.fmt(avg), {
+      key: m.key,
       color: avg == null ? '#666' : m.color(avg),
       delta: d,
       deltaFmt: m.key === 'steps' ? (x) => fmtNum(Math.round(x)) : (x) => x.toFixed(1),
@@ -1810,6 +1888,7 @@ function buildAnalysis() {
   const absHalves = halfAverages(recs, absVal);
   const absDelta = absHalves.first == null || absHalves.second == null ? null : absHalves.second - absHalves.first;
   cards.push(anCardHtml('Воздержание', absAvg == null ? '—' : absAvg.toFixed(1), {
+    key: 'abst',
     color: '#c9a7ff',
     delta: absDelta,
     deltaFmt: (x) => x.toFixed(1),
@@ -1820,6 +1899,7 @@ function buildAnalysis() {
   const kinds = { i: 0, m: 0, k: 0 };
   for (const r of recs) for (const t of thoughtsOf(r)) { const k = THOUGHT_KINDS[t.kind] ? t.kind : 'm'; kinds[k]++; }
   cards.push(anCardHtml('Мысли', thTotal, {
+    key: 'thoughts',
     color: '#e7e2f3',
     delta: countTrend(recs, (r) => thoughtsOf(r).length),
     neutral: true,
@@ -1830,6 +1910,7 @@ function buildAnalysis() {
   const achTotal = recs.reduce((s, r) => s + (Array.isArray(r.values.achievements)
     ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0), 0);
   cards.push(anCardHtml('Достижения', achTotal, {
+    key: 'ach',
     color: '#facc15',
     delta: countTrend(recs, (r) => (Array.isArray(r.values.achievements) ? r.values.achievements.filter((t) => String(t).trim() !== '').length : 0)),
     neutral: true,
@@ -1837,20 +1918,12 @@ function buildAnalysis() {
     sub: `${(achTotal / recs.length).toFixed(1)} за день`,
   }));
 
-  /* ----- динамика по неделям ----- */
+  /* ----- недельные срезы и детальный график (открывается кликом по карточке) ----- */
   const weeks = weekSeries(recs);
-  const maxSteps = Math.max(1, ...weeks.map((w) => w.steps || 0));
-  const maxAbs = Math.max(1, ...weeks.map((w) => w.abst || 0));
-  const sparks = [
-    anSparkRow('Продуктивность', weeks.map((w) => w.prod), 1, 12, '#b06bff', 1, halfAverages(recs, prodVal)),
-    anSparkRow('Эмоции', weeks.map((w) => w.mood), 1, 5, '#ff4fa3', 1, halfAverages(recs, moodVal)),
-    anSparkRow('Сон', weeks.map((w) => w.sleep), 1, 6, '#7cb8ff', 1, halfAverages(recs, sleepVal)),
-    anSparkRow('Шаги', weeks.map((w) => w.steps), 0, maxSteps, '#79e6b0', 0, halfAverages(recs, stepsVal)),
-    anSparkRow('Воздержание', weeks.map((w) => w.abst), 0, maxAbs, '#c9a7ff', 1, halfAverages(recs, absVal)),
-  ].filter(Boolean).join('');
-  const dynHtml = sparks
-    ? `<div class="spark-grid">${sparks}</div><p class="an-note">Точка — неделя; слева среднее первой половины периода записей, справа — второй (то же деление, что у ▲▼ в карточках). Шкала у каждого показателя своя.</p>`
-    : '<p class="an-note">Для графика нужно минимум две недели с данными.</p>';
+  const detailM = analysisDetailKey ? DETAIL_METRICS[analysisDetailKey] : null;
+  const detailHtml = detailM
+    ? anBlock(`${detailM.label} по неделям`, anDetailChart(weeks, detailM), 'Нажмите на ту же карточку, чтобы скрыть график.')
+    : '';
 
   /* ----- взаимосвязи ----- */
   const corrDefs = [
@@ -1863,7 +1936,6 @@ function buildAnalysis() {
     { a: 'Ограничение сладкого', b: 'Эмоции', x: sugarVal, y: moodVal },
     { a: 'Мысли за день', b: 'Эмоции', x: (r) => thoughtsOf(r).length, y: moodVal },
     { a: 'Мысли за день', b: 'Продуктивность', x: (r) => thoughtsOf(r).length, y: prodVal },
-    { a: 'Число добавок', b: 'Сон', x: suppCount, y: sleepVal },
   ];
   const corrRows = corrDefs.map((d) => {
     const xs = [], ys = [];
@@ -2032,8 +2104,8 @@ function buildAnalysis() {
   return [
     anBlock('', `<p class="an-note">Окно: ${winTxt} · записи: ${esc(span)} · дней с записями: <b>${coverage}</b> · недель: ${weeks.length}</p>`),
     anBlock('Показатели за период', `<div class="an-cards">${cards.join('')}</div>
-      <p class="an-note">▲▼ — сравнение второй половины периода записей с первой. Цвет значения — та же шкала, что в дневнике.</p>`),
-    anBlock('Динамика по неделям', dynHtml),
+      <p class="an-note">▲▼ — сравнение второй половины периода записей с первой. Нажмите на показатель, чтобы открыть график по неделям; повторный клик его скроет.</p>`),
+    detailHtml,
     anBlock('Взаимосвязи', corrHtml),
     anBlock('Добавки и продуктивность', suppCorrHtml),
     anBlock('Где продуктивность и эмоции выше', condHtml),
@@ -2072,6 +2144,14 @@ function setupAnalysis() {
     paintWindowSwitch();
     renderAnalysis();
     $('#analysisOverlay').classList.remove('hidden');
+  });
+  /* клик по карточке показателя открывает/скрывает детальный график */
+  $('#analysisBody').addEventListener('click', (e) => {
+    const card = e.target.closest('.an-card[data-metric]');
+    if (!card) return;
+    const key = card.dataset.metric;
+    analysisDetailKey = analysisDetailKey === key ? null : key;
+    renderAnalysis();
   });
   $('#windowSwitch').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-days]');

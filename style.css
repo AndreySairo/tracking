@@ -931,27 +931,19 @@ button { font-family: inherit; }
 .an-delta.down { color: #f87171; }
 .an-delta.neutral { color: var(--muted); }
 
-.spark-grid { display: flex; flex-direction: column; gap: 8px; }
-.spark-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: rgba(139,92,246,.05);
-  border: 1px solid rgba(44,34,64,.7);
+/* карточки-показатели: кликабельные, выбранная подсвечена */
+.an-card.clickable { cursor: pointer; transition: border-color .15s, box-shadow .15s, background .15s; }
+.an-card.clickable:hover { border-color: rgba(168,85,247,.65); }
+.an-card.active {
+  border-color: var(--violet);
+  background: rgba(139,92,246,.14);
+  box-shadow: 0 0 16px rgba(139,92,246,.35);
 }
-.spark-label { flex: 0 0 118px; color: var(--muted); font-size: 12.5px; }
-.spark { flex: 1 1 auto; height: 34px; min-width: 0; }
-.spark-first, .spark-last {
-  flex: 0 0 52px;
-  font-weight: 700;
-  font-size: 13px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-.spark-first { opacity: .58; }
-.spark-last { text-align: right; }
+
+/* большой график показателя, открывается по клику на карточку */
+.an-chart-wrap { margin: 4px 0 2px; }
+.an-chart { display: block; width: 100%; height: auto; }
+.an-chart-tick { fill: var(--muted); font-size: 11px; font-family: inherit; }
 
 .an-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .an-table th {
@@ -1017,7 +1009,6 @@ button { font-family: inherit; }
     border-right: 1.5px solid rgba(168,85,247,.6);
   }
   .drawer { padding: 18px 16px 40px; }
-  .spark-label { flex-basis: 92px; }
   .an-week-label { flex-basis: 96px; }
 }
 
