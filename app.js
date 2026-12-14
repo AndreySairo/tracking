@@ -1791,8 +1791,12 @@ function buildAnalysis() {
   const absVals = recs.map(absVal).filter((v) => v != null);
   const absAvg = avgN(absVals);
   const abs = abstinenceStats(recs);
+  const absHalves = halfAverages(recs, absVal);
+  const absDelta = absHalves.first == null || absHalves.second == null ? null : absHalves.second - absHalves.first;
   cards.push(anCardHtml('Воздержание', absAvg == null ? '—' : absAvg.toFixed(1), {
     color: '#c9a7ff',
+    delta: absDelta,
+    deltaFmt: (x) => x.toFixed(1),
     sub: abs ? `средний счётчик по дням · серий: ${abs.series} · максимум: ${Math.max(...absVals)} дн.` : 'нет данных',
   }));
 
