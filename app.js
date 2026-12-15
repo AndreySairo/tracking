@@ -242,6 +242,8 @@ function normalizeState() {
   if (!state.config.suppItems) state.config.suppItems = [];
   if (!state.config.suppHidden) state.config.suppHidden = [];
   if (!state.config.analysisDays) state.config.analysisDays = DEFAULT_ANALYSIS_DAYS;
+  if (!state.config.suppShifts || typeof state.config.suppShifts !== 'object') state.config.suppShifts = {};
+  if (!state.config.factorShifts || typeof state.config.factorShifts !== 'object') state.config.factorShifts = {};
   if (!state.config.order || !state.config.order.length) state.config.order = DEFAULT_ORDER.slice();
   if (!state.records) state.records = [];
   return ensureBuiltinOrder();
@@ -1481,6 +1483,25 @@ function isoShift(days) {
   d.setDate(d.getDate() + days);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+
+/* сдвиги дней: +1 значит смотреть результат на следующий день после условия/приёма */
+function clampShift(v) {
+  const n = Math.round(Number(v) || 0);
+  return Math.max(-7, Math.min(7, n));
+}
+function factorShift(name) {
+  return clampShift(state.config.factorShifts && state.config.factorShifts[name]);
+}
+function suppShift(id) {
+  return clampShift(state.config.suppShifts && state.config.suppShifts[id]);
+}
+function shiftISO(iso, days) {
+  if (!days) return iso;
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
 /* границы окна: от (дата начала) до (сегодня или последней записи) + длина в днях */
 function analysisBounds() {
   if (analysisMode() === 'custom') {
@@ -1556,16 +1577,19 @@ function corrVerdict(r, n, p) {
 function fmtR(r) { return r == null ? '—' : (r > 0 ? '+' : '−') + Math.abs(r).toFixed(2); }
 function fmtP(p) { return p == null ? '—' : p < 0.001 ? '<0.001' : p.toFixed(3); }
 
-/* разбивка по условиям: сколько дней, средняя продуктивность и эмоции */
-function condRows(recs, keyFn, order) {
+/* разбивка по условиям: сколько дней, средняя продуктивность и эмоции.
+ * shift — сдвиг дня результата относительно дня условия (0 — день в день) */
+function condRows(recs, keyFn, order, shift, byDate) {
   const map = new Map();
   for (const r of recs) {
     const k = keyFn(r);
     if (k == null) continue;
+    const r2 = shift ? (byDate && byDate.get(shiftISO(r.date, shift))) : r;
+    if (!r2) continue;
     if (!map.has(k)) map.set(k, { label: k, n: 0, P: [], M: [] });
     const g = map.get(k);
     g.n++;
-    const p = prodVal(r), m = moodVal(r);
+    const p = prodVal(r2), m = moodVal(r2);
     if (p != null) g.P.push(p);
     if (m != null) g.M.push(m);
   }
@@ -1688,15 +1712,27 @@ function countHalves(recs, fn) {
   return { first: rate(a), second: rate(b) };
 }
 
-/* добавки: сколько дней приёма и как эти дни отличаются от дней без приёма */
-function suppRelations(recs) {
+/* добавки: дни приёма, сдвиг дня результата, разница с днями без приёма и связь с продуктивностью.
+ * Сдвиг берётся из config.suppShifts[id]: +1 — смотреть результат на следующий день после приёма. */
+function suppStats(recs, byDate) {
   const out = [];
   for (const it of allFields().supplements.items) {
-    const yes = [], no = [];
+    const shift = suppShift(it.id);
+    const yes = [], no = [], xs = [], ys = [];
     for (const r of recs) {
       const v = r.values.supplements && r.values.supplements[it.id];
-      if (v === true) yes.push(r);
-      else if (v === false) no.push(r);
+      if (v !== true && v !== false) continue;
+      const r2 = shift ? byDate.get(shiftISO(r.date, shift)) : r;
+      if (!r2) continue;                       // дня-результата нет в окне
+      if (v === true) {
+        yes.push(r2);
+        const y = prodVal(r2);
+        if (y != null) { xs.push(1); ys.push(y); }
+      } else {
+        no.push(r2);
+        const y = prodVal(r2);
+        if (y != null) { xs.push(0); ys.push(y); }
+      }
     }
     if (!yes.length) continue;
     const rel = (get) => {
@@ -1705,8 +1741,15 @@ function suppRelations(recs) {
       if (yes.filter((r) => get(r) != null).length < 3 || no.filter((r) => get(r) != null).length < 3) return null;
       return a - b;
     };
-    out.push({ id: it.id, name: it.name, yes: yes.length, no: no.length, prod: rel(prodVal), mood: rel(moodVal), sleep: rel(sleepVal) });
+    const { r, n } = pearson(xs, ys);
+    out.push({
+      id: it.id, name: it.name, shift,
+      yes: yes.length, no: no.length,
+      prod: rel(prodVal), mood: rel(moodVal), sleep: rel(sleepVal),
+      r, n, p: corrP(r, n),
+    });
   }
+  out.sort((a, b) => Math.abs(b.r || 0) - Math.abs(a.r || 0));   // по силе связи с продуктивностью
   return out;
 }
 
@@ -1742,16 +1785,17 @@ function anCardHtml(label, value, opts) {
   </div>`;
 }
 
-/* --- детальный график показателя по неделям (открывается кликом по карточке) --- */
+/* --- детальный график показателя по неделям (открывается кликом по карточке) ---
+ * overlays — какие показатели наложить пунктиром (в их собственной шкале) */
 const DETAIL_METRICS = {
-  prod:     { label: 'Продуктивность',       series: (w) => w.prod,     get: prodVal,  type: 'line', min: 1, max: 12, color: '#b06bff', dec: 1 },
-  mood:     { label: 'Эмоции',               series: (w) => w.mood,     get: moodVal,  type: 'line', min: 1, max: 5,  color: '#ff4fa3', dec: 1 },
-  sugar:    { label: 'Ограничение сладкого', series: (w) => w.sugar,    get: sugarVal, type: 'line', min: 1, max: 5,  color: '#5ab8ff', dec: 1 },
-  sleep:    { label: 'Сон',                  series: (w) => w.sleep,    get: sleepVal, type: 'line', min: 1, max: 6,  color: '#7cb8ff', dec: 1 },
-  steps:    { label: 'Шаги',                 series: (w) => w.steps,    get: stepsVal, type: 'line', min: 0, max: 0,  color: '#79e6b0', dec: 0 },
-  abst:     { label: 'Воздержание',          series: (w) => w.abst,     get: absVal,   type: 'line', min: 0, max: 0,  color: '#c9a7ff', dec: 1 },
-  thoughts: { label: 'Мысли',                series: (w) => w.thoughts, get: null,     type: 'bar',  min: 0, max: 0,  color: '#a98bff', dec: 0 },
-  ach:      { label: 'Достижения',           series: (w) => w.ach,      get: null,     type: 'bar',  min: 0, max: 0,  color: '#facc15', dec: 0 },
+  prod:     { label: 'Продуктивность',       series: (w) => w.prod,     get: prodVal,  type: 'line', min: 1, max: 12, color: '#b06bff', dec: 1, overlays: [] },
+  mood:     { label: 'Эмоции',               series: (w) => w.mood,     get: moodVal,  type: 'line', min: 1, max: 5,  color: '#ff4fa3', dec: 1, overlays: [] },
+  sugar:    { label: 'Ограничение сладкого', series: (w) => w.sugar,    get: sugarVal, type: 'line', min: 1, max: 5,  color: '#5ab8ff', dec: 1, overlays: ['prod', 'mood'] },
+  sleep:    { label: 'Сон',                  series: (w) => w.sleep,    get: sleepVal, type: 'line', min: 1, max: 6,  color: '#7cb8ff', dec: 1, overlays: ['prod'] },
+  steps:    { label: 'Шаги',                 series: (w) => w.steps,    get: stepsVal, type: 'line', min: 0, max: 0,  color: '#79e6b0', dec: 0, overlays: ['prod', 'mood'] },
+  abst:     { label: 'Воздержание',          series: (w) => w.abst,     get: absVal,   type: 'line', min: 0, max: 0,  color: '#c9a7ff', dec: 1, overlays: ['prod', 'mood'] },
+  thoughts: { label: 'Мысли',                series: (w) => w.thoughts, get: null,     type: 'bar',  min: 0, max: 0,  color: '#a98bff', dec: 0, overlays: [] },
+  ach:      { label: 'Достижения',           series: (w) => w.ach,      get: null,     type: 'bar',  min: 0, max: 0,  color: '#facc15', dec: 0, overlays: [] },
 };
 
 /* большой график: сетка, подписи осей, заливка/столбики, подсказки на точках */
@@ -1820,6 +1864,39 @@ function anDetailChart(weeks, m, halves) {
     flush();
   }
 
+  /* наложенные показатели: пунктир в их собственной шкале */
+  let legend = `<span class="an-lg" style="color:${m.color}">— ${esc(m.label)}</span>`;
+  if (m.type === 'line' && Array.isArray(m.overlays) && m.overlays.length) {
+    const xOfO = (i) => pad.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+    for (const ok of m.overlays) {
+      const ov = DETAIL_METRICS[ok];
+      if (!ov) continue;
+      const ovals = weeks.map(ov.series);
+      const op = ovals.filter((v) => v != null);
+      if (op.length < 2) continue;
+      const olo = ov.min;
+      const ohi = ov.max > 0 ? Math.max(ov.max, ...op) : Math.ceil(Math.max(...op) * 1.08) || 1;
+      const oy = (v) => pad.t + ih - ((v - olo) / ((ohi - olo) || 1)) * ih;
+      const ofmt = (v) => (ov.dec === 0 ? fmtNum(Math.round(v)) : v.toFixed(ov.dec));
+      let oseg = [];
+      const oflush = () => {
+        if (oseg.length > 1) {
+          svg += `<polyline points="${oseg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" fill="none" stroke="${ov.color}" stroke-width="1.8" stroke-dasharray="5 4" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>`;
+        }
+        oseg.forEach((p) => {
+          svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.4" fill="${ov.color}" opacity=".9"><title>${esc(p.title)}: ${esc(p.txt)}</title></circle>`;
+        });
+        oseg = [];
+      };
+      ovals.forEach((v, i) => {
+        if (v == null) { oflush(); return; }
+        oseg.push({ x: xOfO(i), y: oy(v), title: weeks[i].range, txt: `${ov.label}: ${ofmt(v)}` });
+      });
+      oflush();
+      legend += `<span class="an-lg" style="color:${ov.color}">- - ${esc(ov.label)} <i>(своя шкала)</i></span>`;
+    }
+  }
+
   const avg = avgN(vals);
   const maxV = Math.max(...present), minV = Math.min(...present);
   const maxWeek = weeks[vals.indexOf(maxV)], minWeek = weeks[vals.indexOf(minV)];
@@ -1828,25 +1905,16 @@ function anDetailChart(weeks, m, halves) {
   const statLine = m.type === 'bar'
     ? `Всего за период: <b>${fmtNum(present.reduce((a, b) => a + b, 0))}</b> · в среднем за неделю: <b>${avg.toFixed(1)}</b> · пик: <b>${fmtV(maxV)}</b> (${esc(maxWeek.range)})`
     : `Среднее по неделям: <b>${fmtV(avg)}</b>${halvesTxt} · максимум: <b>${fmtV(maxV)}</b> (${esc(maxWeek.range)}) · минимум: <b>${fmtV(minV)}</b> (${esc(minWeek.range)})`;
+  const overlayNote = (m.type === 'line' && Array.isArray(m.overlays) && m.overlays.length)
+    ? ' Пунктир — наложенные показатели в своей шкале, значение — в подсказке на точке.' : '';
 
-  return `<div class="an-chart-wrap">
+  return `<div class="an-legend">${legend}</div>
+    <div class="an-chart-wrap">
       <svg class="an-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="График: ${esc(m.label)} по неделям">
         ${svg}
       </svg>
     </div>
-    <p class="an-note">${statLine}. Точка — неделя; наведите, чтобы увидеть значение.</p>`;
-}
-
-function anWeekBars(weeks) {
-  const rows = weeks.filter((w) => w.abst != null);
-  if (!rows.length) return '<p class="an-note">Дни воздержания не отмечены.</p>';
-  const max = Math.max(...rows.map((w) => w.abst), 1);
-  return `<div class="an-weeks">${rows.map((w) => `<div class="an-week-row">
-      <span class="an-week-label">${esc(w.range)}</span>
-      <span class="an-bar"><span class="an-bar-fill" style="width:${Math.max(2, Math.round((w.abst / max) * 100))}%"></span></span>
-      <span class="an-week-val">${w.abst.toFixed(1)}${w.absMax != null && w.absMax !== w.abst ? ` <span class="an-week-max">макс ${w.absMax}</span>` : ''}</span>
-      <span class="an-week-prod" title="Средняя продуктивность за эту неделю" style="color:${w.prod == null ? 'var(--muted)' : prodColorAvg(w.prod)}">${w.prod == null ? '—' : w.prod.toFixed(1)}</span>
-    </div>`).join('')}</div><p class="an-note">Средний счётчик воздержания за неделю, «макс» — наибольшее значение в неделе (серия сбрасывается, когда счётчик падает). Справа — средняя продуктивность той же недели.</p>`;
+    <p class="an-note">${statLine}. Точка — неделя; наведите, чтобы увидеть значение.${overlayNote}</p>`;
 }
 
 /* ---------- сборка отчёта ---------- */
@@ -1943,22 +2011,29 @@ function buildAnalysis() {
     : '';
 
   /* ----- взаимосвязи ----- */
+  const byDate = new Map(recs.map((r) => [r.date, r]));
   const corrDefs = [
-    { a: 'Сон', b: 'Продуктивность', x: sleepVal, y: prodVal },
-    { a: 'Сон', b: 'Эмоции', x: sleepVal, y: moodVal },
-    { a: 'Шаги', b: 'Продуктивность', x: stepsVal, y: prodVal },
-    { a: 'Шаги', b: 'Эмоции', x: stepsVal, y: moodVal },
+    { a: 'Сон', b: 'Продуктивность', x: sleepVal, y: prodVal, shiftKey: 'sleep' },
+    { a: 'Сон', b: 'Эмоции', x: sleepVal, y: moodVal, shiftKey: 'sleep' },
+    { a: 'Шаги', b: 'Продуктивность', x: stepsVal, y: prodVal, shiftKey: 'steps' },
+    { a: 'Шаги', b: 'Эмоции', x: stepsVal, y: moodVal, shiftKey: 'steps' },
     { a: 'Воздержание', b: 'Продуктивность', x: absVal, y: prodVal },
-    { a: 'Ограничение сладкого', b: 'Продуктивность', x: sugarVal, y: prodVal },
-    { a: 'Ограничение сладкого', b: 'Эмоции', x: sugarVal, y: moodVal },
+    { a: 'Ограничение сладкого', b: 'Продуктивность', x: sugarVal, y: prodVal, shiftKey: 'sugar' },
+    { a: 'Ограничение сладкого', b: 'Эмоции', x: sugarVal, y: moodVal, shiftKey: 'sugar' },
     { a: 'Мысли за день', b: 'Эмоции', x: (r) => thoughtsOf(r).length, y: moodVal },
     { a: 'Мысли за день', b: 'Продуктивность', x: (r) => thoughtsOf(r).length, y: prodVal },
   ];
   const corrRows = corrDefs.map((d) => {
     const xs = [], ys = [];
+    const shift = d.shiftKey ? factorShift(d.shiftKey) : 0;
     for (const r of recs) {
-      const x = d.x(r), y = d.y(r);
-      if (x != null && y != null) { xs.push(x); ys.push(y); }
+      const x = d.x(r);
+      if (x == null) continue;
+      const r2 = shift ? byDate.get(shiftISO(r.date, shift)) : r;
+      if (!r2) continue;
+      const y = d.y(r2);
+      if (y == null) continue;
+      xs.push(x); ys.push(y);
     }
     const { r, n } = pearson(xs, ys);
     const p = corrP(r, n);
@@ -1977,49 +2052,15 @@ function buildAnalysis() {
     </table></div>
     <p class="an-note">r — сила и направление связи (−1…+1). p — шанс увидеть такую связь случайно: меньше 0.05 — обычно считают надёжной, 0.05–0.15 — намёк. На десятках дней даже заметная связь может быть совпадением. У «Ограничения сладкого» больше балл = меньше сладкого (1 — бесконтрольно … 5 — без сладкого).</p>`;
 
-  /* ----- добавки → продуктивность: по каждой отдельно, по силе связи ----- */
-  const suppCorr = [];
-  for (const it of allFields().supplements.items) {
-    const xs = [], ys = [];
-    for (const r of recs) {
-      const v = r.values.supplements && r.values.supplements[it.id];
-      if (v !== true && v !== false) continue;
-      const y = prodVal(r);
-      if (y == null) continue;
-      xs.push(v ? 1 : 0);
-      ys.push(y);
-    }
-    if (!xs.length) continue;
-    const { r: rr, n } = pearson(xs, ys);
-    suppCorr.push({ name: it.name, r: rr, n, p: corrP(rr, n), yes: xs.filter((x) => x === 1).length });
-  }
-  suppCorr.sort((a, b) => Math.abs(b.r || 0) - Math.abs(a.r || 0));
-  const suppCorrHtml = suppCorr.length
-    ? `<div class="an-scroll"><table class="an-table">
-        <thead><tr><th>Добавка</th><th>дней приёма</th><th>r</th><th>p</th><th>что видно</th></tr></thead>
-        <tbody>${suppCorr.map((s) => {
-          const v = corrVerdict(s.r, s.n, s.p);
-          return `<tr>
-            <td>${esc(s.name)}</td>
-            <td class="an-num">${s.yes}/${s.n}</td>
-            <td class="an-num">${fmtR(s.r)}</td>
-            <td class="an-num">${fmtP(s.p)}</td>
-            <td class="an-verdict ${v.cls}">${v.text}</td>
-          </tr>`;
-        }).join('')}</tbody>
-      </table></div>
-      <p class="an-note">Показано, как отметка «принимал / не принимал» совпадает с продуктивностью того же дня; строки отсортированы по силе связи. «дней приёма» — сколько из отмеченных дней были днями приёма.</p>`
-    : '<p class="an-note">За период нет добавок с отметками «принимал / не принимал».</p>';
-
   /* ----- условия: где продуктивность и эмоции выше/ниже ----- */
-  const sleepRows = condRows(recs, sleepBucket, ['1–2', '3', '4', '5+']);
+  const sleepRows = condRows(recs, sleepBucket, ['1–2', '3', '4', '5+'], factorShift('sleep'), byDate);
   const thRows = condRows(recs, thoughtBucket, ['0', '1–2', '3+']);
-  const sugarRows = condRows(recs, sugarBucket, ['1–2', '3', '4–5']);
+  const sugarRows = condRows(recs, sugarBucket, ['1–2', '3', '4–5'], factorShift('sugar'), byDate);
 
   const stParts = stepsBuckets(recs);
-  const stepsRows = stParts ? condRows(recs, stParts.label, stParts.order) : null;
+  const stepsRows = stParts ? condRows(recs, stParts.label, stParts.order, factorShift('steps'), byDate) : null;
 
-  const condTable = (title, rows) => {
+  const condTable = (title, rows, shiftKey) => {
     if (!rows || !rows.length) return '';
     const body = rows.map((r) => `<tr>
       <td>${esc(r.label)}</td>
@@ -2027,42 +2068,49 @@ function buildAnalysis() {
       <td class="an-num" style="color:${r.prod == null ? 'var(--muted)' : prodColorAvg(r.prod)}">${r.prod == null ? '—' : r.prod.toFixed(1)}</td>
       <td class="an-num" style="color:${r.mood == null ? 'var(--muted)' : moodColorAvg(r.mood)}">${r.mood == null ? '—' : r.mood.toFixed(1)}</td>
     </tr>`).join('');
+    const shiftCtl = shiftKey
+      ? `<label class="an-shift-label" title="Сдвиг дня результата относительно дня условия: +1 — смотреть продуктивность и эмоции на следующий день">сдвиг
+          <input type="number" class="an-shift" data-factor="${shiftKey}" min="-7" max="7" step="1" value="${factorShift(shiftKey)}"> дн</label>`
+      : '';
     return `<div class="an-cond">
-      <span class="an-sub-h">${esc(title)}</span>
+      <div class="an-cond-head"><span class="an-sub-h">${esc(title)}</span>${shiftCtl}</div>
       <table class="an-table compact">
         <thead><tr><th>условие</th><th>дней</th><th>продукт.</th><th>эмоции</th></tr></thead>
         <tbody>${body}</tbody>
       </table>
     </div>`;
   };
-  const condHtml = [condTable('Сон', sleepRows), condTable('Шаги', stepsRows), condTable('Ограничение сладкого', sugarRows), condTable('Мысли за день', thRows)].filter(Boolean).join('')
+  const condHtml = [condTable('Сон', sleepRows, 'sleep'), condTable('Шаги', stepsRows, 'steps'), condTable('Ограничение сладкого', sugarRows, 'sugar'), condTable('Мысли за день', thRows)].filter(Boolean).join('')
     || '<p class="an-note">Пока мало дней с заполненными показателями.</p>';
 
-  /* ----- добавки ----- */
-  const supps = suppRelations(recs);
+  /* ----- добавки: дни приёма, сдвиг, разница с днями без приёма, связь с продуктивностью ----- */
+  const supps = suppStats(recs, byDate);
+  const suppRelCell = (v, label) => {
+    if (v == null) return `<span class="an-dl"><i>${label}</i> <b class="weak">—</b></span>`;
+    const shown = Number(Math.abs(v).toFixed(2));      // порог сверяем с тем, что видно на экране
+    const strong = shown >= 0.2;
+    const txt = shown === 0 ? '0.00' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`;
+    return `<span class="an-dl"><i>${label}</i> <b class="${strong ? (v > 0 ? 'up' : 'down') : 'weak'}">${txt}</b></span>`;
+  };
   const suppHtml = supps.length
-    ? `<div class="an-supps">${supps.map((s) => {
-        const pct = Math.round((s.yes / (s.yes + s.no || 1)) * 100);
-        /* показываем все три сравнения, даже мелкие: раньше разница < 0.2 просто исчезала,
-         * и казалось, что «отличается только сон» */
-        const rel = (v, word) => {
-          if (v == null) return '';
-          const abs = Math.abs(v);
-          const shown = Number(abs.toFixed(2));      // сверяем порог с тем, что видно на экране
-          const strong = shown >= 0.2;
-          const txt = shown === 0 ? '0.00' : `${v > 0 ? '+' : '−'}${abs.toFixed(2)}`;
-          return `<span class="an-rel ${strong ? (v > 0 ? 'up' : 'down') : 'weak'}">${word} ${txt}</span>`;
-        };
-        const rels = [rel(s.prod, 'продукт.'), rel(s.mood, 'эмоции'), rel(s.sleep, 'сон')].filter(Boolean).join('');
-        const enough = s.no >= 3;
-        return `<div class="an-supp">
-          <span class="an-supp-name">${esc(s.name)}</span>
-          <span class="an-supp-days">${s.yes} дн.${s.no ? ` · ${pct}%` : ''}</span>
-          ${rels || `<span class="an-rel weak">${enough ? 'разницы почти нет' : 'мало данных для сравнения'}</span>`}
-        </div>`;
-      }).join('')}</div>
-      <p class="an-note">Сравнение дней приёма и дней без приёма. Приглушённые значения — разница меньше 0.2 балла, то есть в пределах шума. Для сравнения нужно минимум 3 дня в обеих группах.</p>`
-    : '<p class="an-note">За период нет отмеченных добавок.</p>';
+    ? `<div class="an-scroll"><table class="an-table compact an-supp-table">
+        <thead><tr><th>Добавка</th><th>дней</th><th>сдвиг</th><th>приём − без</th><th>связь с продукт.</th></tr></thead>
+        <tbody>${supps.map((s) => {
+          const v = corrVerdict(s.r, s.n, s.p);
+          const corrCell = s.r == null || s.n < 6
+            ? '<span class="an-verdict weak">мало данных</span>'
+            : `r ${fmtR(s.r)} · p ${fmtP(s.p)}<br><span class="an-verdict ${v.cls}">${v.text}</span>`;
+          return `<tr>
+            <td class="an-supp-name">${esc(s.name)}</td>
+            <td class="an-num">${s.yes} из ${s.yes + s.no}</td>
+            <td><input type="number" class="an-shift" data-supp="${esc(s.id)}" min="-7" max="7" step="1" value="${s.shift}" title="Сдвиг дня результата: +1 — смотреть продуктивность, эмоции и сон на следующий день после приёма; 0 — день в день"> дн</td>
+            <td class="an-deltas">${suppRelCell(s.prod, 'прод.')}${suppRelCell(s.mood, 'эмоции')}${suppRelCell(s.sleep, 'сон')}</td>
+            <td class="an-supp-corr">${corrCell}</td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>
+      <p class="an-note">«дней» — сколько дней приёма из всех отмеченных дней добавки. «приём − без» — разница средних (дни приёма минус дни без приёма); приглушённое — меньше 0.2 балла, то есть в пределах шума. Сдвиг: +1 — результат смотрится на следующий день после приёма, 0 — день в день. Связь — корреляция приёма с продуктивностью; строки отсортированы по её силе.</p>`
+    : '<p class="an-note">За период нет добавок с отметками «принимал / не принимал».</p>';
 
   /* ----- рекомендации ----- */
   const tips = [];
@@ -2095,11 +2143,13 @@ function buildAnalysis() {
   suppHits.sort((a, b) => b.d - a.d);
   if (suppHits.length) {
     const h = suppHits[0];
-    tips.push(`<b>${esc(h.s.name)}.</b> В дни приёма ${h.field} выше на +${h.d.toFixed(1)} (${h.s.yes} дн. приёма против ${h.s.no} без).`);
+    const sh = h.s.shift ? `, сдвиг +${h.s.shift} дн.` : '';
+    tips.push(`<b>${esc(h.s.name)}.</b> В дни приёма ${h.field} выше на +${h.d.toFixed(1)} (${h.s.yes} дн. приёма против ${h.s.no} без${sh}).`);
   }
   const badSupp = supps.filter((s) => s.sleep != null && s.sleep <= -0.6).sort((a, b) => a.sleep - b.sleep)[0];
   if (badSupp) {
-    tips.push(`<b>${esc(badSupp.name)} и сон.</b> В дни приёма сон ниже на −${Math.abs(badSupp.sleep).toFixed(1)} — стоит проверить, не поздно ли приём.`);
+    const sh = badSupp.shift ? `, сдвиг +${badSupp.shift} дн.` : '';
+    tips.push(`<b>${esc(badSupp.name)} и сон.</b> В дни приёма сон ниже на −${Math.abs(badSupp.sleep).toFixed(1)}${sh} — стоит проверить, не поздно ли приём.`);
   }
   const prodTrend = trendDelta(recs, prodVal);
   if (prodTrend != null && prodTrend <= -0.4) {
@@ -2124,10 +2174,8 @@ function buildAnalysis() {
       <p class="an-note">Число в карточке — среднее за вторую половину периода (у мыслей и достижений — в день); ▲▼ — сравнение с первой половиной (наведите на стрелку, чтобы увидеть обе). Нажмите на показатель, чтобы открыть график по неделям; повторный клик его скроет.</p>`),
     detailHtml,
     anBlock('Взаимосвязи', corrHtml),
-    anBlock('Добавки и продуктивность', suppCorrHtml),
     anBlock('Где продуктивность и эмоции выше', condHtml),
-    anBlock('Добавки за период', suppHtml),
-    anBlock('Воздержание по неделям', anWeekBars(weeks)),
+    anBlock('Добавки', suppHtml),
     anBlock('Рекомендации', tipsHtml, 'Это наблюдения по вашим записям, а не доказанная причинность. Проверять так: менять одно условие за раз (например, сон) и смотреть, держится ли сдвиг 2–3 недели.'),
   ].join('');
 }
@@ -2169,6 +2217,20 @@ function setupAnalysis() {
     const key = card.dataset.metric;
     analysisDetailKey = analysisDetailKey === key ? null : key;
     renderAnalysis();
+  });
+  /* сдвиги дней у добавок и у факторов (сон, шаги, сладкое) */
+  $('#analysisBody').addEventListener('change', async (e) => {
+    const inp = e.target.closest('.an-shift');
+    if (!inp) return;
+    const val = clampShift(inp.value);
+    if (inp.dataset.supp) {
+      state.config.suppShifts[inp.dataset.supp] = val;
+    } else if (inp.dataset.factor) {
+      state.config.factorShifts[inp.dataset.factor] = val;
+    }
+    inp.value = val;
+    renderAnalysis();
+    await saveConfig();
   });
   $('#windowSwitch').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-days]');

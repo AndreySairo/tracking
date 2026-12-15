@@ -965,35 +965,41 @@ button { font-family: inherit; }
 .an-scroll { overflow-x: auto; }
 
 .an-cond { margin-bottom: 14px; }
-.an-sub-h { display: inline-block; margin-bottom: 6px; color: var(--muted); font-size: 12.5px; }
+.an-cond-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.an-sub-h { display: inline-block; color: var(--muted); font-size: 12.5px; }
 .an-table.compact td, .an-table.compact th { padding: 5px 8px; }
 
-.an-supps { display: flex; flex-direction: column; gap: 8px; }
-.an-supp {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
-  border-radius: 10px;
+/* сдвиг дней: компактное поле-число */
+input.an-shift {
+  width: 48px;
+  padding: 3px 4px;
+  text-align: center;
+  border-radius: 7px;
+  font-size: 12.5px;
+  background: #0e0b18;
   border: 1px solid var(--line);
-  background: rgba(139,92,246,.05);
+  color: var(--text);
 }
-.an-supp-name { font-weight: 600; }
-.an-supp-days { color: var(--muted); font-size: 12.5px; }
-.an-rel { font-size: 12px; padding: 2px 8px; border-radius: 7px; border: 1px solid var(--line); }
-.an-rel.up { color: #34d399; border-color: rgba(52,211,153,.45); }
-.an-rel.down { color: #f87171; border-color: rgba(248,113,113,.45); }
-.an-rel.weak { color: var(--muted); }
+input.an-shift:focus { border-color: var(--violet); box-shadow: 0 0 0 2px rgba(139,92,246,.2); }
+.an-shift-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 
-.an-weeks { display: flex; flex-direction: column; gap: 6px; }
-.an-week-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
-.an-week-label { flex: 0 0 128px; color: var(--muted); white-space: nowrap; }
-.an-bar { flex: 1 1 auto; height: 10px; border-radius: 6px; background: rgba(139,92,246,.12); overflow: hidden; }
-.an-bar-fill { display: block; height: 100%; border-radius: 6px; background: linear-gradient(90deg, #7a52d8, #c9a7ff); }
-.an-week-val { flex: 0 0 auto; min-width: 74px; text-align: right; font-variant-numeric: tabular-nums; }
-.an-week-prod { flex: 0 0 46px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-.an-week-max { color: var(--muted); font-size: 11px; }
+/* объединённая таблица добавок */
+.an-supp-table td { padding: 7px 6px; font-size: 12.5px; vertical-align: top; }
+.an-supp-table th { padding: 6px 6px; }
+.an-supp-table .an-supp-name { font-weight: 600; white-space: nowrap; }
+.an-deltas { min-width: 112px; }
+.an-dl { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 1.45; white-space: nowrap; }
+.an-dl i { color: var(--muted); font-style: normal; }
+.an-dl b { font-variant-numeric: tabular-nums; }
+.an-dl b.up { color: #34d399; }
+.an-dl b.down { color: #f87171; }
+.an-dl b.weak { color: var(--muted); font-weight: 500; }
+.an-supp-corr { font-size: 12px; white-space: nowrap; line-height: 1.45; }
+
+/* легенда графика с наложенными показателями */
+.an-legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 2px 0 6px; font-size: 12px; }
+.an-legend .an-lg { white-space: nowrap; }
+.an-legend .an-lg i { color: var(--muted); font-style: normal; }
 
 .an-tips { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 9px; font-size: 14px; line-height: 1.5; }
 .an-tips li::marker { color: var(--violet); }
@@ -1009,7 +1015,6 @@ button { font-family: inherit; }
     border-right: 1.5px solid rgba(168,85,247,.6);
   }
   .drawer { padding: 18px 16px 40px; }
-  .an-week-label { flex-basis: 96px; }
 }
 
 /* ====== модалка ====== */
