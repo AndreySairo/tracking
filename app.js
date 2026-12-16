@@ -244,6 +244,7 @@ function normalizeState() {
   if (!state.config.analysisDays) state.config.analysisDays = DEFAULT_ANALYSIS_DAYS;
   if (!state.config.suppShifts || typeof state.config.suppShifts !== 'object') state.config.suppShifts = {};
   if (!state.config.factorShifts || typeof state.config.factorShifts !== 'object') state.config.factorShifts = {};
+  if (!state.config.suppEmptyAsNo || typeof state.config.suppEmptyAsNo !== 'object') state.config.suppEmptyAsNo = {};
   if (!state.config.order || !state.config.order.length) state.config.order = DEFAULT_ORDER.slice();
   if (!state.records) state.records = [];
   return ensureBuiltinOrder();
@@ -1713,18 +1714,30 @@ function countHalves(recs, fn) {
 }
 
 /* добавки: дни приёма, сдвиг дня результата, разница с днями без приёма и связь с продуктивностью.
- * Сдвиг берётся из config.suppShifts[id]: +1 — смотреть результат на следующий день после приёма. */
+ * Сдвиг берётся из config.suppShifts[id]: +1 — смотреть результат на следующий день после приёма.
+ * Тумблер config.suppEmptyAsNo[id]: если включён, дни без отметки (пустые, скрытые, без ключа)
+ * считаются как «не принимал»; если выключен — в расчёт идут только явные ✓ и ✗.
+ * Скрытые добавки тоже попадают в анализ, если в окне есть хотя бы один день с ✓. */
 function suppStats(recs, byDate) {
+  const hiddenSet = new Set(state.config.suppHidden || []);
+  const items = allFields().supplements.items.map((it) => ({ id: it.id, name: it.name, hidden: false }));
+  for (const id of hiddenSet) {
+    if (!items.some((x) => x.id === id)) items.push({ id, name: suppItemName(id), hidden: true });
+  }
   const out = [];
-  for (const it of allFields().supplements.items) {
+  for (const it of items) {
     const shift = suppShift(it.id);
+    const emptyAsNo = Boolean(state.config.suppEmptyAsNo && state.config.suppEmptyAsNo[it.id]);
     const yes = [], no = [], xs = [], ys = [];
     for (const r of recs) {
-      const v = r.values.supplements && r.values.supplements[it.id];
-      if (v !== true && v !== false) continue;
+      const supp = r.values.supplements;
+      const v = supp && typeof supp === 'object' ? supp[it.id] : undefined;
+      const isYes = v === true;
+      const isNo = v === false || (emptyAsNo && v !== true);
+      if (!isYes && !isNo) continue;
       const r2 = shift ? byDate.get(shiftISO(r.date, shift)) : r;
       if (!r2) continue;                       // дня-результата нет в окне
-      if (v === true) {
+      if (isYes) {
         yes.push(r2);
         const y = prodVal(r2);
         if (y != null) { xs.push(1); ys.push(y); }
@@ -1734,7 +1747,7 @@ function suppStats(recs, byDate) {
         if (y != null) { xs.push(0); ys.push(y); }
       }
     }
-    if (!yes.length) continue;
+    if (!yes.length) continue;                 // показываем только добавки с хотя бы одним днём приёма
     const rel = (get) => {
       const a = avgN(yes.map(get)), b = avgN(no.map(get));
       if (a == null || b == null) return null;
@@ -1743,7 +1756,7 @@ function suppStats(recs, byDate) {
     };
     const { r, n } = pearson(xs, ys);
     out.push({
-      id: it.id, name: it.name, shift,
+      id: it.id, name: it.name, hidden: it.hidden, shift, emptyAsNo,
       yes: yes.length, no: no.length,
       prod: rel(prodVal), mood: rel(moodVal), sleep: rel(sleepVal),
       r, n, p: corrP(r, n),
@@ -2100,17 +2113,23 @@ function buildAnalysis() {
           const corrCell = s.r == null || s.n < 6
             ? '<span class="an-verdict weak">мало данных</span>'
             : `r ${fmtR(s.r)} · p ${fmtP(s.p)}<br><span class="an-verdict ${v.cls}">${v.text}</span>`;
-          return `<tr>
-            <td class="an-supp-name">${esc(s.name)}</td>
+          return `<tr class="an-supp-row${s.hidden ? ' is-hidden' : ''}">
+            <td class="an-supp-name">${esc(s.name)}${s.hidden ? ' <span class="an-tag" title="Добавка скрыта из формы; участвует в анализе, пока в окне есть дни приёма">скрыта</span>' : ''}</td>
             <td class="an-num">${s.yes} из ${s.yes + s.no}</td>
-            <td><input type="number" class="an-shift" data-supp="${esc(s.id)}" min="-7" max="7" step="1" value="${s.shift}" title="Сдвиг дня результата: +1 — смотреть продуктивность, эмоции и сон на следующий день после приёма; 0 — день в день"> дн</td>
+            <td><div class="an-supp-ctl">
+              <span class="an-shift-line"><input type="number" class="an-shift" data-supp="${esc(s.id)}" min="-7" max="7" step="1" value="${s.shift}" title="Сдвиг дня результата: +1 — смотреть продуктивность, эмоции и сон на следующий день после приёма; 0 — день в день"> дн</span>
+              <label class="an-toggle" title="Считать дни без отметки (пустые и скрытые) как «не принимал». Выключено — в расчёт идут только явные ✓ и ✗.">
+                <input type="checkbox" class="an-empty-no" data-supp="${esc(s.id)}"${s.emptyAsNo ? ' checked' : ''}>
+                <span>пусто = нет</span>
+              </label>
+            </div></td>
             <td class="an-deltas">${suppRelCell(s.prod, 'прод.')}${suppRelCell(s.mood, 'эмоции')}${suppRelCell(s.sleep, 'сон')}</td>
             <td class="an-supp-corr">${corrCell}</td>
           </tr>`;
         }).join('')}</tbody>
       </table></div>
-      <p class="an-note">«дней» — сколько дней приёма из всех отмеченных дней добавки. «приём − без» — разница средних (дни приёма минус дни без приёма); приглушённое — меньше 0.2 балла, то есть в пределах шума. Сдвиг: +1 — результат смотрится на следующий день после приёма, 0 — день в день. Связь — корреляция приёма с продуктивностью; строки отсортированы по её силе.</p>`
-    : '<p class="an-note">За период нет добавок с отметками «принимал / не принимал».</p>';
+      <p class="an-note">«дней» — сколько дней приёма из всех дней, попавших в расчёт. «приём − без» — разница средних (дни приёма минус дни без приёма); приглушённое — меньше 0.2 балла, в пределах шума. Сдвиг: +1 — результат смотрится на следующий день после приёма, 0 — день в день. Тумблер «пусто = нет» включает в расчёт дни без отметки (пустые и скрытые) как «не принимал»; по умолчанию выключен — считаются только явные ✓ и ✗. Связь — корреляция приёма с продуктивностью; строки отсортированы по её силе. Скрытые добавки показаны, если в окне есть хотя бы один день приёма.</p>`
+    : '<p class="an-note">За период нет добавок с днями приёма.</p>';
 
   /* ----- рекомендации ----- */
   const tips = [];
@@ -2218,8 +2237,16 @@ function setupAnalysis() {
     analysisDetailKey = analysisDetailKey === key ? null : key;
     renderAnalysis();
   });
-  /* сдвиги дней у добавок и у факторов (сон, шаги, сладкое) */
+  /* сдвиги дней у добавок и у факторов (сон, шаги, сладкое); тумблер «пусто = нет» */
   $('#analysisBody').addEventListener('change', async (e) => {
+    const emptyNo = e.target.closest('.an-empty-no');
+    if (emptyNo) {
+      const id = emptyNo.dataset.supp;
+      state.config.suppEmptyAsNo[id] = emptyNo.checked;
+      renderAnalysis();
+      await saveConfig();
+      return;
+    }
     const inp = e.target.closest('.an-shift');
     if (!inp) return;
     const val = clampShift(inp.value);
