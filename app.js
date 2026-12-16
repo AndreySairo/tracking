@@ -2118,9 +2118,8 @@ function buildAnalysis() {
             <td class="an-num">${s.yes} из ${s.yes + s.no}</td>
             <td><div class="an-supp-ctl">
               <span class="an-shift-line"><input type="number" class="an-shift" data-supp="${esc(s.id)}" min="-7" max="7" step="1" value="${s.shift}" title="Сдвиг дня результата: +1 — смотреть продуктивность, эмоции и сон на следующий день после приёма; 0 — день в день"> дн</span>
-              <label class="an-toggle" title="Считать дни без отметки (пустые и скрытые) как «не принимал». Выключено — в расчёт идут только явные ✓ и ✗.">
+              <label class="an-toggle" aria-label="пусто = нет — включённый учитывает дни без отметки (пустые и скрытые) как «не принимал»; выключенный — только явные ✓ и ✗">
                 <input type="checkbox" class="an-empty-no" data-supp="${esc(s.id)}"${s.emptyAsNo ? ' checked' : ''}>
-                <span>пусто = нет</span>
               </label>
             </div></td>
             <td class="an-deltas">${suppRelCell(s.prod, 'прод.')}${suppRelCell(s.mood, 'эмоции')}${suppRelCell(s.sleep, 'сон')}</td>
@@ -2199,8 +2198,32 @@ function buildAnalysis() {
   ].join('');
 }
 
-function renderAnalysis() { $('#analysisBody').innerHTML = buildAnalysis(); }
-function closeAnalysis() { $('#analysisOverlay').classList.add('hidden'); }
+/* всплывающая подсказка (с задержкой) для тумблера «пусто = нет» и подобных */
+let anTipEl = null, anTipTimer = null;
+function hideAnTip() {
+  if (anTipTimer) { clearTimeout(anTipTimer); anTipTimer = null; }
+  if (anTipEl) anTipEl.classList.remove('show');
+}
+function showAnTip(target) {
+  if (!anTipEl) {
+    anTipEl = document.createElement('div');
+    anTipEl.className = 'an-tip-float';
+    document.body.appendChild(anTipEl);
+  }
+  anTipEl.innerHTML = '<b>пусто = нет</b><span> — включённый учитывает дни без отметки (пустые и скрытые) как «не принимал»; выключенный — только явные ✓ и ✗.</span>';
+  const r = target.getBoundingClientRect();
+  anTipEl.classList.add('show');
+  const tw = anTipEl.offsetWidth, th = anTipEl.offsetHeight;
+  let left = r.left + r.width / 2 - tw / 2;
+  left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
+  let top = r.top - th - 8;
+  if (top < 8) top = r.bottom + 8;
+  anTipEl.style.left = Math.round(left) + 'px';
+  anTipEl.style.top = Math.round(top) + 'px';
+}
+
+function renderAnalysis() { hideAnTip(); $('#analysisBody').innerHTML = buildAnalysis(); }
+function closeAnalysis() { hideAnTip(); $('#analysisOverlay').classList.add('hidden'); }
 
 /* активная кнопка окна анализа + блок «своё» */
 function paintWindowSwitch() {
@@ -2285,6 +2308,28 @@ function setupAnalysis() {
     paintWindowSwitch();
     renderAnalysis();
     await saveConfig();
+  });
+  /* подсказка «пусто = нет» всплывает при наведении с задержкой */
+  const anBody = $('#analysisBody');
+  anBody.addEventListener('mouseover', (e) => {
+    const t = e.target.closest('.an-toggle');
+    if (!t) return;
+    if (e.relatedTarget && t.contains(e.relatedTarget)) return;
+    if (anTipTimer) clearTimeout(anTipTimer);
+    anTipTimer = setTimeout(() => { anTipTimer = null; showAnTip(t); }, 550);
+  });
+  anBody.addEventListener('mouseout', (e) => {
+    const t = e.target.closest('.an-toggle');
+    if (!t) return;
+    if (e.relatedTarget && t.contains(e.relatedTarget)) return;
+    hideAnTip();
+  });
+  anBody.addEventListener('focusin', (e) => {
+    const t = e.target.closest('.an-toggle');
+    if (t) { hideAnTip(); showAnTip(t); }
+  });
+  anBody.addEventListener('focusout', (e) => {
+    if (e.target.closest('.an-toggle')) hideAnTip();
   });
   $('#analysisClose').addEventListener('click', closeAnalysis);
   $('#analysisOverlay').addEventListener('click', (e) => {
