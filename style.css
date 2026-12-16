@@ -995,9 +995,47 @@ input.an-shift:focus { border-color: var(--violet); box-shadow: 0 0 0 2px rgba(1
 }
 .an-supp-ctl { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .an-shift-line { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; color: var(--muted); }
-.an-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.an-toggle input[type="checkbox"] { margin: 0; width: 13px; height: 13px; accent-color: var(--violet); cursor: pointer; }
+.an-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; user-select: none; transition: color .15s; }
 .an-toggle:hover { color: var(--text); }
+.an-toggle:has(.an-empty-no:checked) { color: #d8c2ff; }
+.an-toggle input[type="checkbox"].an-empty-no {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 14px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #0e0b18;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, box-shadow .15s;
+}
+.an-toggle input[type="checkbox"].an-empty-no::before {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #6f6886;
+  transition: transform .15s, background .15s;
+}
+.an-toggle input[type="checkbox"].an-empty-no:checked {
+  background: linear-gradient(180deg, var(--violet), var(--violet-dim));
+  border-color: var(--violet);
+  box-shadow: 0 0 8px var(--glow);
+}
+.an-toggle input[type="checkbox"].an-empty-no:checked::before {
+  transform: translateX(12px);
+  background: #fff;
+}
+.an-toggle input[type="checkbox"].an-empty-no:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(139,92,246,.35);
+}
 .an-deltas { min-width: 112px; }
 .an-dl { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 1.45; white-space: nowrap; }
 .an-dl i { color: var(--muted); font-style: normal; }
