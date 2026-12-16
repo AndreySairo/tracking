@@ -26,6 +26,7 @@
         <div class="date-row">
           <label for="recDate">Дата</label>
           <input type="date" id="recDate">
+          <button id="echoBtn" class="ghost small" type="button" data-tip="Заполнить значения как в последнем сохранённом дне до выбранной даты (кроме комментария, мыслей и достижений)">Эхо</button>
         </div>
 
         <!-- сюда рендерятся перетаскиваемые пункты -->

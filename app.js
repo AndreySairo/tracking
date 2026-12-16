@@ -242,9 +242,11 @@ function normalizeState() {
   if (!state.config.suppItems) state.config.suppItems = [];
   if (!state.config.suppHidden) state.config.suppHidden = [];
   if (!state.config.analysisDays) state.config.analysisDays = DEFAULT_ANALYSIS_DAYS;
-  if (!state.config.suppShifts || typeof state.config.suppShifts !== 'object') state.config.suppShifts = {};
-  if (!state.config.factorShifts || typeof state.config.factorShifts !== 'object') state.config.factorShifts = {};
-  if (!state.config.suppEmptyAsNo || typeof state.config.suppEmptyAsNo !== 'object') state.config.suppEmptyAsNo = {};
+  /* пустой объект после round-trip через PHP приходит как [] — приводим к {} (иначе сдвиги/тумблеры не сохранятся) */
+  for (const k of ['suppShifts', 'factorShifts', 'suppEmptyAsNo']) {
+    const v = state.config[k];
+    if (!v || typeof v !== 'object' || Array.isArray(v)) state.config[k] = {};
+  }
   if (!state.config.order || !state.config.order.length) state.config.order = DEFAULT_ORDER.slice();
   if (!state.records) state.records = [];
   return ensureBuiltinOrder();
@@ -537,12 +539,39 @@ function buildList(ctrl, f) {
     list.forEach((text, i) => {
       const chip = document.createElement('span');
       chip.className = 'ach-chip';
-      chip.innerHTML = `<span class="ach-star">★</span><span class="ach-text"></span><span class="ach-remove" data-tip="Удалить достижение">×</span>`;
+      chip.innerHTML = `<span class="ach-star">★</span><span class="ach-text"></span><span class="ach-edit" data-tip="Изменить">✎</span><span class="ach-remove" data-tip="Удалить достижение">×</span>`;
       chip.querySelector('.ach-text').textContent = text;
       chip.querySelector('.ach-remove').addEventListener('click', () => {
         current[f.id].splice(i, 1);
         paint();
         updateSaveBtn();
+      });
+      chip.querySelector('.ach-edit').addEventListener('click', () => {
+        const textEl = chip.querySelector('.ach-text');
+        const inp2 = document.createElement('input');
+        inp2.type = 'text';
+        inp2.className = 'inline-edit ach-inline-edit';
+        inp2.maxLength = 200;
+        inp2.value = text;
+        textEl.replaceWith(inp2);
+        inp2.focus();
+        inp2.select();
+        let done = false;
+        const finish = (save) => {
+          if (done) return;
+          done = true;
+          if (save) {
+            const nt = inp2.value.trim();
+            if (nt) current[f.id][i] = nt;
+          }
+          paint();
+          updateSaveBtn();
+        };
+        inp2.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+          else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        });
+        inp2.addEventListener('blur', () => finish(true));
       });
       box.appendChild(chip);
     });
@@ -623,12 +652,40 @@ function buildThoughts(ctrl, f) {
       row.className = 'thought-item kind-' + kind;
       row.innerHTML = `<span class="thought-kind" data-tip="${esc(k.hint)}">${k.letter}</span>
                        <span class="thought-text"></span>
+                       <span class="thought-edit" data-tip="Изменить">✎</span>
                        <span class="thought-remove" data-tip="Убрать">×</span>`;
       row.querySelector('.thought-text').textContent = t.text;
       row.querySelector('.thought-remove').addEventListener('click', () => {
         current[f.id].splice(i, 1);
         paint();
         updateSaveBtn();
+      });
+      row.querySelector('.thought-edit').addEventListener('click', () => {
+        const textEl = row.querySelector('.thought-text');
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'inline-edit thought-inline-edit';
+        inp.maxLength = 500;
+        inp.value = t.text;
+        textEl.replaceWith(inp);
+        inp.focus();
+        inp.select();
+        let done = false;
+        const finish = (save) => {
+          if (done) return;
+          done = true;
+          if (save) {
+            const nt = inp.value.trim();
+            if (nt) { current[f.id][i].text = nt; }
+          }
+          paint();
+          updateSaveBtn();
+        };
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+          else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        });
+        inp.addEventListener('blur', () => finish(true));
       });
       list.appendChild(row);
     });
@@ -829,10 +886,51 @@ async function restoreSuppItem(id) {
   renderForm();
 }
 
-/* ---------- активность кнопки Сохранить ---------- */
+/* ---------- активность кнопки Сохранить + кнопка «Эхо» ---------- */
+/* последняя сохранённая запись строго раньше указанной даты */
+function priorRecordFor(iso) {
+  let best = null;
+  for (const r of state.records) {
+    if (r.date < iso && (!best || r.date > best.date)) best = r;
+  }
+  return best;
+}
+function echoFill() {
+  const date = $('#recDate').value;
+  if (!date) return;
+  const src = priorRecordFor(date);
+  if (!src) return;
+  const map = allFields();
+  for (const id of Object.keys(current)) {
+    if (id === 'comment' || id === 'thoughts' || id === 'achievements') continue;
+    const f = map[id];
+    if (!f) continue;
+    if (f.type === 'group') {
+      const sv = src.values[id] && typeof src.values[id] === 'object' ? src.values[id] : {};
+      const out = {};
+      for (const it of f.items) out[it.id] = (sv[it.id] === true || sv[it.id] === false) ? sv[it.id] : null;
+      current[id] = out;
+    } else if (f.type === 'list' || f.type === 'thoughts' || f.type === 'text') {
+      continue;                                  // комментарий, мысли, достижения — не копируем
+    } else {
+      const v = src.values[id];
+      current[id] = v === undefined ? null : v;
+    }
+  }
+  renderForm();
+  updateSaveBtn();
+}
 function updateSaveBtn() {
   const ok = current.productivity != null && $('#recDate').value !== '';
   $('#saveBtn').disabled = !ok;
+  const echo = $('#echoBtn');
+  if (echo) {
+    const hasPrev = Boolean(priorRecordFor($('#recDate').value));
+    echo.disabled = !hasPrev;
+    echo.dataset.tip = hasPrev
+      ? 'Заполнить значения как в последнем сохранённом дне до выбранной даты (кроме комментария, мыслей и достижений)'
+      : 'До выбранной даты ещё нет сохранённых записей';
+  }
 }
 
 /* ---------- drag & drop сортировка ---------- */
@@ -987,6 +1085,8 @@ function renderHistory() {
   if (currentView === 'days') recs.forEach((r) => body.appendChild(renderDayRow(r)));
   else if (currentView === 'weeks') renderWeeks(body, recs);
   else renderMonths(body, recs);
+  const echo = document.getElementById('echoBtn');
+  if (echo) updateSaveBtn();          // после удаления/сохранения дней кнопка «Эхо» может изменить доступность
 }
 
 /* среднее по продуктивности */
@@ -1632,6 +1732,14 @@ function sugarBucket(r) {
   if (v < 4) return '3';
   return '4–5';
 }
+function absBucket(r) {
+  const v = absVal(r);
+  if (v == null) return null;
+  if (v <= 1) return '1 день';
+  if (v <= 3) return '2–3 дня';
+  if (v <= 7) return '4–7 дней';
+  return '8+ дней';
+}
 
 /* шаги: три группы, равные по числу дней (а не по «красивым» порогам),
  * границы берутся из фактических значений на стыках */
@@ -1764,6 +1872,71 @@ function suppStats(recs, byDate) {
   }
   out.sort((a, b) => Math.abs(b.r || 0) - Math.abs(a.r || 0));   // по силе связи с продуктивностью
   return out;
+}
+
+/* --- автоподбор сдвига: ищем 0…+7 дней с самой сильной связью;
+ * ограничения по выборке, чтобы не поймать случайную корреляцию на 3 днях;
+ * при близких значениях (в пределах AUTO_MARGIN) выбираем меньший сдвиг --- */
+const AUTO_SHIFT_MAX = 7;
+const AUTO_MIN_PAIRS = 15;
+const AUTO_MIN_GROUP = 5;
+const AUTO_MARGIN = 0.03;
+
+function autoBestSuppShift(id, recs, byDate) {
+  const cand = [];
+  for (let sh = 0; sh <= AUTO_SHIFT_MAX; sh++) {
+    const xs = [], ys = [];
+    let yesN = 0, noN = 0;
+    for (const r of recs) {
+      const v = r.values.supplements && r.values.supplements[id];
+      if (v !== true && v !== false) continue;
+      const r2 = sh ? byDate.get(shiftISO(r.date, sh)) : r;
+      if (!r2) continue;
+      const y = prodVal(r2);
+      if (y == null) continue;
+      xs.push(v ? 1 : 0); ys.push(y);
+      if (v) yesN++; else noN++;
+    }
+    if (xs.length < AUTO_MIN_PAIRS || yesN < AUTO_MIN_GROUP || noN < AUTO_MIN_GROUP) continue;
+    const { r } = pearson(xs, ys);
+    if (r == null) continue;
+    cand.push({ shift: sh, score: Math.abs(r) });
+  }
+  if (!cand.length) return null;
+  const top = Math.max(...cand.map((c) => c.score));
+  return cand.find((c) => c.score >= top - AUTO_MARGIN - 1e-9).shift;
+}
+
+function autoBestFactorShift(name, recs, byDate) {
+  const getX = name === 'sleep' ? sleepVal : name === 'steps' ? stepsVal : sugarVal;
+  const cand = [];
+  for (let sh = 0; sh <= AUTO_SHIFT_MAX; sh++) {
+    const xsP = [], ysP = [], xsM = [], ysM = [];
+    for (const r of recs) {
+      const x = getX(r);
+      if (x == null) continue;
+      const r2 = sh ? byDate.get(shiftISO(r.date, sh)) : r;
+      if (!r2) continue;
+      const p = prodVal(r2), m = moodVal(r2);
+      if (p != null) { xsP.push(x); ysP.push(p); }
+      if (m != null) { xsM.push(x); ysM.push(m); }
+    }
+    if (xsP.length < AUTO_MIN_PAIRS && xsM.length < AUTO_MIN_PAIRS) continue;
+    let score = 0, parts = 0;
+    if (xsP.length >= AUTO_MIN_PAIRS) {
+      const { r } = pearson(xsP, ysP);
+      if (r != null) { score += Math.abs(r); parts++; }
+    }
+    if (xsM.length >= AUTO_MIN_PAIRS) {
+      const { r } = pearson(xsM, ysM);
+      if (r != null) { score += Math.abs(r); parts++; }
+    }
+    if (!parts) continue;
+    cand.push({ shift: sh, score: score / parts });
+  }
+  if (!cand.length) return null;
+  const top = Math.max(...cand.map((c) => c.score));
+  return cand.find((c) => c.score >= top - AUTO_MARGIN - 1e-9).shift;
 }
 
 /* ---------- куски разметки отчёта ---------- */
@@ -2030,7 +2203,6 @@ function buildAnalysis() {
     { a: 'Сон', b: 'Эмоции', x: sleepVal, y: moodVal, shiftKey: 'sleep' },
     { a: 'Шаги', b: 'Продуктивность', x: stepsVal, y: prodVal, shiftKey: 'steps' },
     { a: 'Шаги', b: 'Эмоции', x: stepsVal, y: moodVal, shiftKey: 'steps' },
-    { a: 'Воздержание', b: 'Продуктивность', x: absVal, y: prodVal },
     { a: 'Ограничение сладкого', b: 'Продуктивность', x: sugarVal, y: prodVal, shiftKey: 'sugar' },
     { a: 'Ограничение сладкого', b: 'Эмоции', x: sugarVal, y: moodVal, shiftKey: 'sugar' },
     { a: 'Мысли за день', b: 'Эмоции', x: (r) => thoughtsOf(r).length, y: moodVal },
@@ -2063,12 +2235,13 @@ function buildAnalysis() {
       <thead><tr><th>Связь</th><th>r</th><th>дней</th><th>p</th><th>что видно</th></tr></thead>
       <tbody>${corrRows}</tbody>
     </table></div>
-    <p class="an-note">r — сила и направление связи (−1…+1). p — шанс увидеть такую связь случайно: меньше 0.05 — обычно считают надёжной, 0.05–0.15 — намёк. На десятках дней даже заметная связь может быть совпадением. У «Ограничения сладкого» больше балл = меньше сладкого (1 — бесконтрольно … 5 — без сладкого).</p>`;
+    <p class="an-note">r — сила и направление связи (−1…+1). p — шанс увидеть такую связь случайно: меньше 0.05 — обычно считают надёжной, 0.05–0.15 — намёк. На десятках дней даже заметная связь может быть совпадением. У «Ограничения сладкого» больше балл = меньше сладкого (1 — бесконтрольно … 5 — без сладкого). Воздержание — накопительный счётчик, поэтому оно не в корреляциях, а в разбивке по диапазонам ниже.</p>`;
 
   /* ----- условия: где продуктивность и эмоции выше/ниже ----- */
   const sleepRows = condRows(recs, sleepBucket, ['1–2', '3', '4', '5+'], factorShift('sleep'), byDate);
   const thRows = condRows(recs, thoughtBucket, ['0', '1–2', '3+']);
   const sugarRows = condRows(recs, sugarBucket, ['1–2', '3', '4–5'], factorShift('sugar'), byDate);
+  const absRows = condRows(recs, absBucket, ['1 день', '2–3 дня', '4–7 дней', '8+ дней']);
 
   const stParts = stepsBuckets(recs);
   const stepsRows = stParts ? condRows(recs, stParts.label, stParts.order, factorShift('steps'), byDate) : null;
@@ -2082,8 +2255,11 @@ function buildAnalysis() {
       <td class="an-num" style="color:${r.mood == null ? 'var(--muted)' : moodColorAvg(r.mood)}">${r.mood == null ? '—' : r.mood.toFixed(1)}</td>
     </tr>`).join('');
     const shiftCtl = shiftKey
-      ? `<label class="an-shift-label" data-tip="Сдвиг дня результата относительно дня условия: +1 — смотреть продуктивность и эмоции на следующий день">сдвиг
-          <input type="number" class="an-shift" data-factor="${shiftKey}" min="-7" max="7" step="1" value="${factorShift(shiftKey)}"> дн</label>`
+      ? `<span class="an-shift-box">
+          <label class="an-shift-label" data-tip="Сдвиг дня результата относительно дня условия: +1 — смотреть продуктивность и эмоции на следующий день">сдвиг
+            <input type="number" class="an-shift" data-factor="${shiftKey}" min="-7" max="7" step="1" value="${factorShift(shiftKey)}"> дн</label>
+          <button type="button" class="an-auto" data-factor="${shiftKey}" data-tip="Подобрать сдвиг 0…+7: берётся тот, где связь с продуктивностью и эмоциями сильнее всего (нужно ≥ 15 дней на сдвиг; при близких значениях — меньший сдвиг). Это подсказка, а не гарантия: на шуме возможна случайная находка.">авто</button>
+        </span>`
       : '';
     return `<div class="an-cond">
       <div class="an-cond-head"><span class="an-sub-h">${esc(title)}</span>${shiftCtl}</div>
@@ -2093,7 +2269,7 @@ function buildAnalysis() {
       </table>
     </div>`;
   };
-  const condHtml = [condTable('Сон', sleepRows, 'sleep'), condTable('Шаги', stepsRows, 'steps'), condTable('Ограничение сладкого', sugarRows, 'sugar'), condTable('Мысли за день', thRows)].filter(Boolean).join('')
+  const condHtml = [condTable('Сон', sleepRows, 'sleep'), condTable('Шаги', stepsRows, 'steps'), condTable('Ограничение сладкого', sugarRows, 'sugar'), condTable('Воздержание', absRows), condTable('Мысли за день', thRows)].filter(Boolean).join('')
     || '<p class="an-note">Пока мало дней с заполненными показателями.</p>';
 
   /* ----- добавки: дни приёма, сдвиг, разница с днями без приёма, связь с продуктивностью ----- */
@@ -2117,7 +2293,7 @@ function buildAnalysis() {
             <td class="an-supp-name">${esc(s.name)}${s.hidden ? ' <span class="an-tag" data-tip="Добавка скрыта из формы; участвует в анализе, пока в окне есть дни приёма">скрыта</span>' : ''}</td>
             <td class="an-num">${s.yes} из ${s.yes + s.no}</td>
             <td><div class="an-supp-ctl">
-              <span class="an-shift-line"><input type="number" class="an-shift" data-supp="${esc(s.id)}" min="-7" max="7" step="1" value="${s.shift}" data-tip="Сдвиг дня результата: +1 — смотреть продуктивность, эмоции и сон на следующий день после приёма; 0 — день в день"> дн</span>
+              <span class="an-shift-line"><input type="number" class="an-shift" data-supp="${esc(s.id)}" min="-7" max="7" step="1" value="${s.shift}" data-tip="Сдвиг дня результата: +1 — смотреть продуктивность, эмоции и сон на следующий день после приёма; 0 — день в день"> дн<button type="button" class="an-auto" data-supp="${esc(s.id)}" data-tip="Подобрать сдвиг 0…+7 по сильнейшей корреляции с продуктивностью (нужно ≥ 15 дней и хотя бы по 5 дней с приёмом и без; при близких значениях — меньший сдвиг). Это подсказка, а не гарантия: на шуме возможна случайная находка.">авто</button></span>
               <label class="an-toggle" data-tip-head="пусто = нет" data-tip="— включённый учитывает дни без отметки (пустые и скрытые) как «не принимал»; выключенный — только явные ✓ и ✗." aria-label="пусто = нет — включённый учитывает дни без отметки (пустые и скрытые) как «не принимал»; выключенный — только явные ✓ и ✗">
                 <input type="checkbox" class="an-empty-no" data-supp="${esc(s.id)}"${s.emptyAsNo ? ' checked' : ''}>
               </label>
@@ -2151,6 +2327,10 @@ function buildAnalysis() {
   }
   const suM = contrast(sugarRows, 'mood');
   if (suM) tips.push(`<b>Сладкое и эмоции.</b> При «${esc(suM.best.label)}» эмоции ${suM.best.mood.toFixed(1)} против ${suM.worst.mood.toFixed(1)} при «${esc(suM.worst.label)}» (+${suM.delta.toFixed(1)}).`);
+  const abP = contrast(absRows, 'prod');
+  if (abP) tips.push(`<b>Воздержание и продуктивность.</b> В диапазоне «${esc(abP.best.label)}» продуктивность ${abP.best.prod.toFixed(1)} против ${abP.worst.prod.toFixed(1)} при «${esc(abP.worst.label)}» (+${abP.delta.toFixed(1)}).`);
+  const abM = contrast(absRows, 'mood');
+  if (abM) tips.push(`<b>Воздержание и эмоции.</b> В диапазоне «${esc(abM.best.label)}» эмоции ${abM.best.mood.toFixed(1)} против ${abM.worst.mood.toFixed(1)} при «${esc(abM.worst.label)}» (+${abM.delta.toFixed(1)}).`);
   const thM = contrast(thRows, 'mood');
   if (thM) tips.push(`<b>Мысли.</b> В дни с ${esc(thM.best.label)} записанными мыслями эмоции ${thM.best.mood.toFixed(1)} против ${thM.worst.mood.toFixed(1)} в дни с ${esc(thM.worst.label)} (+${thM.delta.toFixed(1)}).`);
   const suppHits = [];
@@ -2302,8 +2482,31 @@ function setupAnalysis() {
     renderAnalysis();
     $('#analysisOverlay').classList.remove('hidden');
   });
-  /* клик по карточке показателя открывает/скрывает детальный график */
+  /* клик по карточке показателя открывает/скрывает детальный график;
+   * кнопка «авто» подбирает сдвиг 0…+7 по сильнейшей связи */
   $('#analysisBody').addEventListener('click', (e) => {
+    const autoBtn = e.target.closest('.an-auto');
+    if (autoBtn) {
+      const recs = analysisRecords();
+      const byDate = new Map(recs.map((r) => [r.date, r]));
+      let sh = null;
+      if (autoBtn.dataset.supp) {
+        sh = autoBestSuppShift(autoBtn.dataset.supp, recs, byDate);
+        if (sh != null) state.config.suppShifts[autoBtn.dataset.supp] = sh;
+      } else if (autoBtn.dataset.factor) {
+        sh = autoBestFactorShift(autoBtn.dataset.factor, recs, byDate);
+        if (sh != null) state.config.factorShifts[autoBtn.dataset.factor] = sh;
+      }
+      if (sh != null) {
+        renderAnalysis();
+        saveConfig();
+      } else {
+        const old = autoBtn.textContent;
+        autoBtn.textContent = 'мало';
+        setTimeout(() => { if (autoBtn.isConnected) autoBtn.textContent = old; }, 900);
+      }
+      return;
+    }
     const card = e.target.closest('.an-card[data-metric]');
     if (!card) return;
     const key = card.dataset.metric;
@@ -2375,6 +2578,7 @@ async function init() {
   resetCurrent();
   $('#recDate').value = todayLocal();
   $('#recDate').addEventListener('change', updateSaveBtn);
+  $('#echoBtn').addEventListener('click', echoFill);
   $('#saveBtn').addEventListener('click', saveRecord);
   $('#cancelEdit').addEventListener('click', resetForm);
   setupAddField();
