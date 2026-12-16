@@ -72,7 +72,7 @@
   </main>
 
   <!-- АНАЛИЗ: кнопка сбоку + выдвижная панель -->
-  <button class="side-tab" id="analysisBtn" type="button" title="Анализ записей: связи и рекомендации">Анализ</button>
+  <button class="side-tab" id="analysisBtn" type="button" data-tip="Анализ записей: связи и рекомендации">Анализ</button>
 
   <div class="drawer-overlay hidden" id="analysisOverlay">
     <aside class="drawer" id="analysisPanel" role="dialog" aria-modal="true" aria-labelledby="analysisTitle">

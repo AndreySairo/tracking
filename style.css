@@ -1037,7 +1037,7 @@ input.an-shift:focus { border-color: var(--violet); box-shadow: 0 0 0 2px rgba(1
 }
 
 /* всплывающая подсказка (появляется при наведении с задержкой) */
-.an-tip-float {
+.tip-float {
   position: fixed;
   z-index: 90;
   max-width: 290px;
@@ -1054,8 +1054,8 @@ input.an-shift:focus { border-color: var(--violet); box-shadow: 0 0 0 2px rgba(1
   pointer-events: none;
   transition: opacity .15s ease, transform .15s ease;
 }
-.an-tip-float.show { opacity: 1; transform: none; }
-.an-tip-float b { color: #d8c2ff; font-weight: 600; }
+.tip-float.show { opacity: 1; transform: none; }
+.tip-float b { color: #d8c2ff; font-weight: 600; }
 .an-deltas { min-width: 112px; }
 .an-dl { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; line-height: 1.45; white-space: nowrap; }
 .an-dl i { color: var(--muted); font-style: normal; }

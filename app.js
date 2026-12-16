@@ -339,12 +339,12 @@ function renderFieldCard(f) {
   const head = document.createElement('div');
   head.className = 'field-head';
   const isCustom = !BUILTIN[f.id];
-  head.innerHTML = `<span class="handle" draggable="true" title="Перетащить">⠿</span>
+  head.innerHTML = `<span class="handle" draggable="true" data-tip="Перетащить">⠿</span>
                     <span class="field-name">${esc(f.name)}</span>`;
   if (isCustom) {
     const rm = document.createElement('button');
     rm.className = 'field-remove';
-    rm.title = 'Удалить пункт';
+    rm.dataset.tip = 'Удалить пункт';
     rm.textContent = '×';
     rm.addEventListener('click', () => removeField(f.id));
     head.appendChild(rm);
@@ -372,9 +372,9 @@ function buildInt(ctrl, f) {
       b.type = 'button';
       b.className = 'val-btn';
       b.textContent = v;
-      if (f.id === 'sleep' && SLEEP_HINTS[v]) b.title = SLEEP_HINTS[v];
-      if (f.id === 'mood' && MOOD_HINTS[v]) b.title = MOOD_HINTS[v];
-      if (f.id === 'sugar' && SUGAR_HINTS[v]) b.title = SUGAR_HINTS[v];
+      if (f.id === 'sleep' && SLEEP_HINTS[v]) b.dataset.tip = SLEEP_HINTS[v];
+      if (f.id === 'mood' && MOOD_HINTS[v]) b.dataset.tip = MOOD_HINTS[v];
+      if (f.id === 'sugar' && SUGAR_HINTS[v]) b.dataset.tip = SUGAR_HINTS[v];
       const paint = () => {
         const on = current[f.id] === v;
         b.classList.toggle('active', on);
@@ -412,7 +412,7 @@ function buildInt(ctrl, f) {
       b.type = 'button';
       b.className = 'val-btn sleep-s';
       b.textContent = 'S';
-      b.title = SLEEP_HINTS.S;
+      b.dataset.tip = SLEEP_HINTS.S;
       const paint = () => b.classList.toggle('active', current[f.id] === 'S');
       b.addEventListener('click', () => {
         current[f.id] = (current[f.id] === 'S') ? null : 'S';
@@ -537,7 +537,7 @@ function buildList(ctrl, f) {
     list.forEach((text, i) => {
       const chip = document.createElement('span');
       chip.className = 'ach-chip';
-      chip.innerHTML = `<span class="ach-star">★</span><span class="ach-text"></span><span class="ach-remove" title="Удалить достижение">×</span>`;
+      chip.innerHTML = `<span class="ach-star">★</span><span class="ach-text"></span><span class="ach-remove" data-tip="Удалить достижение">×</span>`;
       chip.querySelector('.ach-text').textContent = text;
       chip.querySelector('.ach-remove').addEventListener('click', () => {
         current[f.id].splice(i, 1);
@@ -621,9 +621,9 @@ function buildThoughts(ctrl, f) {
       const k = THOUGHT_KINDS[kind];
       const row = document.createElement('div');
       row.className = 'thought-item kind-' + kind;
-      row.innerHTML = `<span class="thought-kind" title="${esc(k.hint)}">${k.letter}</span>
+      row.innerHTML = `<span class="thought-kind" data-tip="${esc(k.hint)}">${k.letter}</span>
                        <span class="thought-text"></span>
-                       <span class="thought-remove" title="Убрать">×</span>`;
+                       <span class="thought-remove" data-tip="Убрать">×</span>`;
       row.querySelector('.thought-text').textContent = t.text;
       row.querySelector('.thought-remove').addEventListener('click', () => {
         current[f.id].splice(i, 1);
@@ -649,13 +649,13 @@ function buildThoughts(ctrl, f) {
     ok.type = 'button';
     ok.className = 'thought-ok';
     ok.textContent = 'закрепить';
-    ok.title = 'Закрепить мысль (Enter)';
+    ok.dataset.tip = 'Закрепить мысль (Enter)';
 
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'thought-cancel';
     cancel.textContent = '×';
-    cancel.title = 'Отмена (Esc)';
+    cancel.dataset.tip = 'Отмена (Esc)';
 
     const close = () => draft.remove();
     const commit = () => {
@@ -688,7 +688,7 @@ function buildThoughts(ctrl, f) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'thought-btn kind-' + kind;
-    b.title = k.hint;
+    b.dataset.tip = k.hint;
     b.innerHTML = `<span class="thought-btn-letter">${k.letter}</span>
                    <span class="thought-btn-label">${k.label}</span>`;
     b.addEventListener('click', () => addDraft(kind));
@@ -731,7 +731,7 @@ function buildGroup(ctrl, f) {
     if (current[f.id][it.id] === undefined) current[f.id][it.id] = null;  // новый элемент — пустой
     const item = document.createElement('span');
     item.className = 'tri';
-    const rm = `<span class="supp-remove" title="Удалить добавку">×</span>`;
+    const rm = `<span class="supp-remove" data-tip="Удалить добавку">×</span>`;
     item.innerHTML = `<span class="mark"></span><span class="lbl">${esc(it.name)}</span>${rm}`;
     const paint = () => {
       const v = current[f.id][it.id];
@@ -1114,7 +1114,7 @@ function renderPeriodSummary(container, recs) {
       const k = THOUGHT_KINDS[kind];
       return `<span class="thought-item view kind-${kind}">
                 <span class="thought-date">${esc(fmtShortDate(t.date))}</span>
-                <span class="thought-kind" title="${esc(k.hint)}">${k.letter}</span>
+                <span class="thought-kind" data-tip="${esc(k.hint)}">${k.letter}</span>
                 <span class="thought-text">${esc(t.text)}</span>
               </span>`;
     }).join('');
@@ -1189,7 +1189,7 @@ function renderDayRow(r) {
   if (achCount) {
     const s = document.createElement('span');
     s.className = 'row-ach';
-    s.title = `Достижений: ${achCount}`;
+    s.dataset.tip = `Достижений: ${achCount}`;
     s.textContent = `★ ${achCount}`;
     head.appendChild(s);
   }
@@ -1201,14 +1201,14 @@ function renderDayRow(r) {
     const kind = counts.i >= counts.m && counts.i >= counts.k ? 'i' : counts.m >= counts.k ? 'm' : 'k';
     const s = document.createElement('span');
     s.className = 'row-thoughts kind-' + kind;
-    s.title = `Мыслей: ${thoughts.length} (И ${counts.i} · М ${counts.m} · К ${counts.k})`;
+    s.dataset.tip = `Мыслей: ${thoughts.length} (И ${counts.i} · М ${counts.m} · К ${counts.k})`;
     s.textContent = `✎ ${thoughts.length}`;
     head.appendChild(s);
   }
   if (r.values.mood != null) {
     const dot = document.createElement('span');
     dot.className = 'mood-dot';
-    dot.title = `Эмоциональная оценка: ${r.values.mood}`;
+    dot.dataset.tip = `Эмоциональная оценка: ${r.values.mood}`;
     dot.style.background = moodColor(r.values.mood);
     dot.style.boxShadow = `0 0 10px ${moodColor(r.values.mood)}`;
     head.appendChild(dot);
@@ -1293,7 +1293,7 @@ function formatValue(f, val) {
       const kind = THOUGHT_KINDS[t.kind] ? t.kind : 'm';
       const k = THOUGHT_KINDS[kind];
       return `<span class="thought-item view kind-${kind}">
-                <span class="thought-kind" title="${esc(k.hint)}">${k.letter}</span>
+                <span class="thought-kind" data-tip="${esc(k.hint)}">${k.letter}</span>
                 <span class="thought-text">${esc(t.text)}</span>
               </span>`;
     }).join('')}</span>`;
@@ -1783,12 +1783,12 @@ function anCardHtml(label, value, opts) {
   if (o.delta != null && Math.abs(o.delta) >= 0.05 && txt !== '0' && txt !== '0.0') {
     const fv = o.deltaFmt || ((x) => x.toFixed(1));
     const halvesTitle = o.halves && o.halves.first != null && o.halves.second != null
-      ? ` title="первая половина: ${fv(o.halves.first)} · вторая: ${fv(o.halves.second)}"` : '';
+      ? ` data-tip="первая половина: ${fv(o.halves.first)} · вторая: ${fv(o.halves.second)}"` : '';
     delta = `<span class="an-delta${o.neutral ? ' neutral' : up ? ' up' : ' down'}"${halvesTitle}>${up ? '▲' : '▼'} ${txt}</span>`;
   }
   const clickable = Boolean(o.key);
   const active = clickable && analysisDetailKey === o.key;
-  return `<div class="an-card${clickable ? ' clickable' : ''}${active ? ' active' : ''}"${clickable ? ` data-metric="${o.key}" title="Нажмите, чтобы открыть график"` : ''}>
+  return `<div class="an-card${clickable ? ' clickable' : ''}${active ? ' active' : ''}"${clickable ? ` data-metric="${o.key}" data-tip="Нажмите, чтобы открыть график"` : ''}>
     <span class="an-k">${esc(label)}</span>
     <span class="an-line">
       <span class="an-v" style="color:${o.color || 'var(--text)'}">${esc(String(value))}</span>
@@ -1852,7 +1852,7 @@ function anDetailChart(weeks, m, halves) {
       const cx = pad.l + (iw / n) * (i + 0.5);
       const top = y(v);
       const h = Math.max(1, base - top);
-      svg += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${m.color}" opacity=".82"><title>${esc(weeks[i].range)}: ${esc(fmtV(v))}</title></rect>`;
+      svg += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${m.color}" opacity=".82" data-tip="${esc(weeks[i].range)}: ${esc(fmtV(v))}"></rect>`;
     });
   } else {
     const xOf = (i) => pad.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
@@ -1866,7 +1866,7 @@ function anDetailChart(weeks, m, halves) {
         svg += `<polyline points="${pts}" fill="none" stroke="${m.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
       }
       seg.forEach((p) => {
-        svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3" fill="${m.color}"><title>${esc(p.title)}: ${esc(p.txt)}</title></circle>`;
+        svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3" fill="${m.color}" data-tip="${esc(p.title)}: ${esc(p.txt)}"></circle>`;
       });
       seg = [];
     };
@@ -1897,7 +1897,7 @@ function anDetailChart(weeks, m, halves) {
           svg += `<polyline points="${oseg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" fill="none" stroke="${ov.color}" stroke-width="1.8" stroke-dasharray="5 4" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>`;
         }
         oseg.forEach((p) => {
-          svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.4" fill="${ov.color}" opacity=".9"><title>${esc(p.title)}: ${esc(p.txt)}</title></circle>`;
+          svg += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.4" fill="${ov.color}" opacity=".9" data-tip="${esc(p.title)}: ${esc(p.txt)}"></circle>`;
         });
         oseg = [];
       };
@@ -2082,7 +2082,7 @@ function buildAnalysis() {
       <td class="an-num" style="color:${r.mood == null ? 'var(--muted)' : moodColorAvg(r.mood)}">${r.mood == null ? '—' : r.mood.toFixed(1)}</td>
     </tr>`).join('');
     const shiftCtl = shiftKey
-      ? `<label class="an-shift-label" title="Сдвиг дня результата относительно дня условия: +1 — смотреть продуктивность и эмоции на следующий день">сдвиг
+      ? `<label class="an-shift-label" data-tip="Сдвиг дня результата относительно дня условия: +1 — смотреть продуктивность и эмоции на следующий день">сдвиг
           <input type="number" class="an-shift" data-factor="${shiftKey}" min="-7" max="7" step="1" value="${factorShift(shiftKey)}"> дн</label>`
       : '';
     return `<div class="an-cond">
@@ -2114,11 +2114,11 @@ function buildAnalysis() {
             ? '<span class="an-verdict weak">мало данных</span>'
             : `r ${fmtR(s.r)} · p ${fmtP(s.p)}<br><span class="an-verdict ${v.cls}">${v.text}</span>`;
           return `<tr class="an-supp-row${s.hidden ? ' is-hidden' : ''}">
-            <td class="an-supp-name">${esc(s.name)}${s.hidden ? ' <span class="an-tag" title="Добавка скрыта из формы; участвует в анализе, пока в окне есть дни приёма">скрыта</span>' : ''}</td>
+            <td class="an-supp-name">${esc(s.name)}${s.hidden ? ' <span class="an-tag" data-tip="Добавка скрыта из формы; участвует в анализе, пока в окне есть дни приёма">скрыта</span>' : ''}</td>
             <td class="an-num">${s.yes} из ${s.yes + s.no}</td>
             <td><div class="an-supp-ctl">
-              <span class="an-shift-line"><input type="number" class="an-shift" data-supp="${esc(s.id)}" min="-7" max="7" step="1" value="${s.shift}" title="Сдвиг дня результата: +1 — смотреть продуктивность, эмоции и сон на следующий день после приёма; 0 — день в день"> дн</span>
-              <label class="an-toggle" aria-label="пусто = нет — включённый учитывает дни без отметки (пустые и скрытые) как «не принимал»; выключенный — только явные ✓ и ✗">
+              <span class="an-shift-line"><input type="number" class="an-shift" data-supp="${esc(s.id)}" min="-7" max="7" step="1" value="${s.shift}" data-tip="Сдвиг дня результата: +1 — смотреть продуктивность, эмоции и сон на следующий день после приёма; 0 — день в день"> дн</span>
+              <label class="an-toggle" data-tip-head="пусто = нет" data-tip="— включённый учитывает дни без отметки (пустые и скрытые) как «не принимал»; выключенный — только явные ✓ и ✗." aria-label="пусто = нет — включённый учитывает дни без отметки (пустые и скрытые) как «не принимал»; выключенный — только явные ✓ и ✗">
                 <input type="checkbox" class="an-empty-no" data-supp="${esc(s.id)}"${s.emptyAsNo ? ' checked' : ''}>
               </label>
             </div></td>
@@ -2198,32 +2198,82 @@ function buildAnalysis() {
   ].join('');
 }
 
-/* всплывающая подсказка (с задержкой) для тумблера «пусто = нет» и подобных */
-let anTipEl = null, anTipTimer = null;
-function hideAnTip() {
-  if (anTipTimer) { clearTimeout(anTipTimer); anTipTimer = null; }
-  if (anTipEl) anTipEl.classList.remove('show');
+/* ---------- всплывающие подсказки: единый стиль для всего дневника ----------
+ * Триггер помечается data-tip="текст" (или data-tip-head="жирный заголовок" + data-tip).
+ * Подсказка появляется при наведении с задержкой; при фокусе с клавиатуры — сразу. */
+let tipEl = null, tipTimer = null;
+function hideTip() {
+  if (tipTimer) { clearTimeout(tipTimer); tipTimer = null; }
+  if (tipEl) tipEl.classList.remove('show');
 }
-function showAnTip(target) {
-  if (!anTipEl) {
-    anTipEl = document.createElement('div');
-    anTipEl.className = 'an-tip-float';
-    document.body.appendChild(anTipEl);
+function showTip(target) {
+  const head = target.dataset.tipHead || '';
+  const text = target.dataset.tip || '';
+  if (!head && !text) return;
+  if (!tipEl) {
+    tipEl = document.createElement('div');
+    tipEl.className = 'tip-float';
+    document.body.appendChild(tipEl);
   }
-  anTipEl.innerHTML = '<b>пусто = нет</b><span> — включённый учитывает дни без отметки (пустые и скрытые) как «не принимал»; выключенный — только явные ✓ и ✗.</span>';
+  tipEl.textContent = '';
+  if (head) {
+    const b = document.createElement('b');
+    b.textContent = head;
+    tipEl.appendChild(b);
+    if (text) {
+      const s = document.createElement('span');
+      s.textContent = ' ' + text;
+      tipEl.appendChild(s);
+    }
+  } else {
+    tipEl.textContent = text;
+  }
   const r = target.getBoundingClientRect();
-  anTipEl.classList.add('show');
-  const tw = anTipEl.offsetWidth, th = anTipEl.offsetHeight;
+  tipEl.classList.add('show');
+  const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
   let left = r.left + r.width / 2 - tw / 2;
   left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
   let top = r.top - th - 8;
   if (top < 8) top = r.bottom + 8;
-  anTipEl.style.left = Math.round(left) + 'px';
-  anTipEl.style.top = Math.round(top) + 'px';
+  if (top + th > window.innerHeight - 8) top = Math.max(8, window.innerHeight - th - 8);
+  tipEl.style.left = Math.round(left) + 'px';
+  tipEl.style.top = Math.round(top) + 'px';
+}
+function setupTips() {
+  const DELAY = 550;
+  const SEL = '[data-tip], [data-tip-head]';
+  const trigger = (e) => (e.target && e.target.closest ? e.target.closest(SEL) : null);
+  document.addEventListener('mouseover', (e) => {
+    const t = trigger(e);
+    if (!t) return;
+    if (e.relatedTarget && t.contains(e.relatedTarget)) return;
+    if (tipTimer) clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => { tipTimer = null; showTip(t); }, DELAY);
+  });
+  document.addEventListener('mouseout', (e) => {
+    const t = trigger(e);
+    if (!t) return;
+    if (e.relatedTarget && t.contains(e.relatedTarget)) return;
+    hideTip();
+  });
+  document.addEventListener('focusin', (e) => {
+    const t = trigger(e);
+    if (!t) return;
+    let visible = false;
+    try { visible = t.matches(':focus-visible'); } catch (err) { visible = true; }
+    if (visible) { hideTip(); showTip(t); }
+  });
+  document.addEventListener('focusout', (e) => {
+    if (trigger(e)) hideTip();
+  });
+  document.addEventListener('scroll', hideTip, true);
+  window.addEventListener('resize', hideTip);
+  document.addEventListener('mousedown', hideTip, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); }, true);
 }
 
-function renderAnalysis() { hideAnTip(); $('#analysisBody').innerHTML = buildAnalysis(); }
-function closeAnalysis() { hideAnTip(); $('#analysisOverlay').classList.add('hidden'); }
+function renderAnalysis() { hideTip(); $('#analysisBody').innerHTML = buildAnalysis(); }
+function closeAnalysis() { hideTip(); $('#analysisOverlay').classList.add('hidden'); }
 
 /* активная кнопка окна анализа + блок «своё» */
 function paintWindowSwitch() {
@@ -2309,28 +2359,6 @@ function setupAnalysis() {
     renderAnalysis();
     await saveConfig();
   });
-  /* подсказка «пусто = нет» всплывает при наведении с задержкой */
-  const anBody = $('#analysisBody');
-  anBody.addEventListener('mouseover', (e) => {
-    const t = e.target.closest('.an-toggle');
-    if (!t) return;
-    if (e.relatedTarget && t.contains(e.relatedTarget)) return;
-    if (anTipTimer) clearTimeout(anTipTimer);
-    anTipTimer = setTimeout(() => { anTipTimer = null; showAnTip(t); }, 550);
-  });
-  anBody.addEventListener('mouseout', (e) => {
-    const t = e.target.closest('.an-toggle');
-    if (!t) return;
-    if (e.relatedTarget && t.contains(e.relatedTarget)) return;
-    hideAnTip();
-  });
-  anBody.addEventListener('focusin', (e) => {
-    const t = e.target.closest('.an-toggle');
-    if (t) { hideAnTip(); showAnTip(t); }
-  });
-  anBody.addEventListener('focusout', (e) => {
-    if (e.target.closest('.an-toggle')) hideAnTip();
-  });
   $('#analysisClose').addEventListener('click', closeAnalysis);
   $('#analysisOverlay').addEventListener('click', (e) => {
     if (e.target === $('#analysisOverlay')) closeAnalysis();
@@ -2354,6 +2382,7 @@ async function init() {
   setupTemplateToggle();
   setupModal();
   setupAnalysis();
+  setupTips();
   renderForm();
   renderHistory();
 }
