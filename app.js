@@ -898,23 +898,40 @@ function priorRecordFor(iso) {
 function echoFill() {
   const date = $('#recDate').value;
   if (!date) return;
-  const src = priorRecordFor(date);
-  if (!src) return;
+  /* все записи раньше выбранной даты, новые сверху */
+  const prevRecs = state.records.filter((r) => r.date < date).sort((a, b) => b.date.localeCompare(a.date));
+  if (!prevRecs.length) return;
   const map = allFields();
+  /* последнее отмеченное значение поля до выбранной даты (пропуская пустые дни) */
+  const latest = (check) => {
+    for (const r of prevRecs) {
+      const v = check(r);
+      if (v !== undefined) return v;
+    }
+    return undefined;
+  };
   for (const id of Object.keys(current)) {
     if (id === 'comment' || id === 'thoughts' || id === 'achievements') continue;
     const f = map[id];
     if (!f) continue;
     if (f.type === 'group') {
-      const sv = src.values[id] && typeof src.values[id] === 'object' ? src.values[id] : {};
+      const found = latest((r) => {
+        const sv = r.values[id];
+        if (!sv || typeof sv !== 'object') return undefined;
+        return f.items.some((it) => sv[it.id] === true || sv[it.id] === false) ? sv : undefined;
+      });
       const out = {};
-      for (const it of f.items) out[it.id] = (sv[it.id] === true || sv[it.id] === false) ? sv[it.id] : null;
+      for (const it of f.items) out[it.id] = found && (found[it.id] === true || found[it.id] === false) ? found[it.id] : null;
       current[id] = out;
     } else if (f.type === 'list' || f.type === 'thoughts' || f.type === 'text') {
       continue;                                  // комментарий, мысли, достижения — не копируем
+    } else if (id === 'abstinence') {
+      /* день воздержания — на 1 больше прошлого отмеченного значения */
+      const prev = latest((r) => (typeof r.values.abstinence === 'number' ? r.values.abstinence : undefined));
+      current[id] = typeof prev === 'number' ? Math.min(100000, prev + 1) : null;
     } else {
-      const v = src.values[id];
-      current[id] = v === undefined ? null : v;
+      const prev = latest((r) => (r.values[id] === undefined || r.values[id] === null ? undefined : r.values[id]));
+      current[id] = prev === undefined ? null : prev;
     }
   }
   renderForm();
@@ -928,7 +945,7 @@ function updateSaveBtn() {
     const hasPrev = Boolean(priorRecordFor($('#recDate').value));
     echo.disabled = !hasPrev;
     echo.dataset.tip = hasPrev
-      ? 'Заполнить значения как в последнем сохранённом дне до выбранной даты (кроме комментария, мыслей и достижений)'
+      ? 'Заполнить поля последними отмеченными значениями до выбранной даты: добавки, сон, эмоции, сладкое, шаги и др. (комментарий, мысли и достижения не копируются; воздержание — на 1 больше прошлого)'
       : 'До выбранной даты ещё нет сохранённых записей';
   }
 }
@@ -1537,6 +1554,14 @@ function setupModal() {
   $('#modal').addEventListener('click', (e) => {
     if (e.target === $('#modal')) { $('#modal').classList.add('hidden'); modalResolve && modalResolve(false); }
   });
+  /* Esc закрывает подтверждение как «Отмена» */
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) {
+      e.preventDefault();
+      $('#modal').classList.add('hidden');
+      modalResolve && modalResolve(false);
+    }
+  });
 }
 
 /* ================= АНАЛИЗ ЗА 3 МЕСЯЦА =================
@@ -1677,6 +1702,11 @@ function corrVerdict(r, n, p) {
 }
 function fmtR(r) { return r == null ? '—' : (r > 0 ? '+' : '−') + Math.abs(r).toFixed(2); }
 function fmtP(p) { return p == null ? '—' : p < 0.001 ? '<0.001' : p.toFixed(3); }
+/* p с подсветкой надёжности: обычный < 0.05, янтарный 0.05–0.15, красный ≥ 0.15 */
+function pBadge(p) {
+  const cls = p == null ? 'weak' : p < 0.05 ? 'good' : p < 0.15 ? 'warn' : 'bad';
+  return `<span class="an-p ${cls}">${fmtP(p)}</span>`;
+}
 
 /* разбивка по условиям: сколько дней, средняя продуктивность и эмоции.
  * shift — сдвиг дня результата относительно дня условия (0 — день в день) */
@@ -2227,7 +2257,7 @@ function buildAnalysis() {
       <td>${esc(d.a)} → ${esc(d.b)}</td>
       <td class="an-num">${fmtR(r)}</td>
       <td class="an-num">${n}</td>
-      <td class="an-num">${fmtP(p)}</td>
+      <td class="an-num">${pBadge(p)}</td>
       <td class="an-verdict ${v.cls}">${v.text}</td>
     </tr>`;
   }).join('');
@@ -2235,7 +2265,7 @@ function buildAnalysis() {
       <thead><tr><th>Связь</th><th>r</th><th>дней</th><th>p</th><th>что видно</th></tr></thead>
       <tbody>${corrRows}</tbody>
     </table></div>
-    <p class="an-note">r — сила и направление связи (−1…+1). p — шанс увидеть такую связь случайно: меньше 0.05 — обычно считают надёжной, 0.05–0.15 — намёк. На десятках дней даже заметная связь может быть совпадением. У «Ограничения сладкого» больше балл = меньше сладкого (1 — бесконтрольно … 5 — без сладкого). Воздержание — накопительный счётчик, поэтому оно не в корреляциях, а в разбивке по диапазонам ниже.</p>`;
+    <p class="an-note">r — сила и направление связи (−1…+1). p — шанс увидеть такую связь случайно: меньше 0.05 — обычно считают надёжной (обычный цвет), 0.05–0.15 — намёк (янтарный), больше 0.15 — ненадёжно (красный). На десятках дней даже заметная связь может быть совпадением. У «Ограничения сладкого» больше балл = меньше сладкого (1 — бесконтрольно … 5 — без сладкого). Воздержание — накопительный счётчик, поэтому оно не в корреляциях, а в разбивке по диапазонам ниже.</p>`;
 
   /* ----- условия: где продуктивность и эмоции выше/ниже ----- */
   const sleepRows = condRows(recs, sleepBucket, ['1–2', '3', '4', '5+'], factorShift('sleep'), byDate);
@@ -2288,7 +2318,7 @@ function buildAnalysis() {
           const v = corrVerdict(s.r, s.n, s.p);
           const corrCell = s.r == null || s.n < 6
             ? '<span class="an-verdict weak">мало данных</span>'
-            : `r ${fmtR(s.r)} · p ${fmtP(s.p)}<br><span class="an-verdict ${v.cls}">${v.text}</span>`;
+            : `r ${fmtR(s.r)} · p ${pBadge(s.p)}<br><span class="an-verdict ${v.cls}">${v.text}</span>`;
           return `<tr class="an-supp-row${s.hidden ? ' is-hidden' : ''}">
             <td class="an-supp-name">${esc(s.name)}${s.hidden ? ' <span class="an-tag" data-tip="Добавка скрыта из формы; участвует в анализе, пока в окне есть дни приёма">скрыта</span>' : ''}</td>
             <td class="an-num">${s.yes} из ${s.yes + s.no}</td>

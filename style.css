@@ -980,6 +980,13 @@ button { font-family: inherit; }
 .an-verdict.strong { color: #7ef0c0; }
 .an-verdict.mid { color: #d8c2ff; }
 .an-verdict.weak { color: var(--muted); }
+
+/* p-значение: обычное < 0.05, янтарное 0.05–0.15, красное ≥ 0.15 */
+.an-p { font-variant-numeric: tabular-nums; }
+.an-p.good { color: var(--text); }
+.an-p.warn { color: #f5c451; font-weight: 600; }
+.an-p.bad { color: #ff7b86; font-weight: 700; text-shadow: 0 0 8px rgba(255,100,120,.35); }
+.an-p.weak { color: var(--muted); font-weight: 500; }
 .an-scroll { overflow-x: auto; }
 
 .an-cond { margin-bottom: 14px; }
